@@ -11,7 +11,7 @@ object Ics {
     private val TAG = DateTimeFormatter.ofPattern("yyyyMMdd")
     private val STEMPEL = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
 
-    private fun esc(s: String) = s.replace("\\", "\\\\").replace(";", "\;").replace(",", "\\,").replace("\n", "\\n")
+    private fun esc(s: String) = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
     fun erstellen(antraege: List<Antrag>): String {
         val sb = StringBuilder()
@@ -41,4 +41,5 @@ object Ics {
         return sb.toString()
     }
 }
+
 
