@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import de.urlaubsplaner.app.Config
 import de.urlaubsplaner.app.domain.Krankmeldung
+import de.urlaubsplaner.app.notify.Benachrichtigungen
 import de.urlaubsplaner.app.pdf.AntragPdf
 import de.urlaubsplaner.app.ui.theme.Marke
 
@@ -99,6 +100,22 @@ fun ProfilScreen(vm: AppVM) {
                             }) { Text("Entfernen") }
                         }
                     }
+                }
+            }
+        }
+        item {
+            Karte(akzent = Marke.Cyan) {
+                Abschnitt("Benachrichtigungen")
+                Text(
+                    if (Benachrichtigungen.erlaubt(c)) "Eingeschaltet. Die App prüft etwa alle 15 Minuten auf Neuigkeiten."
+                    else "Ausgeschaltet. Erlaube Benachrichtigungen in den Einstellungen.",
+                    color = Marke.TextLeise
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        Benachrichtigungen.zeigen(c, "Test", "So sehen deine Urlaubs-Benachrichtigungen aus.")
+                    }) { Text("Testen") }
+                    OutlinedButton(onClick = { Benachrichtigungen.einstellungenOeffnen(c) }) { Text("Ton & Einstellungen") }
                 }
             }
         }

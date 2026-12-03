@@ -31,29 +31,24 @@ class Api(context: Context) {
     private val url: String get() = Config.SUPABASE_URL.trim().trimEnd('/')
     private val key: String get() = Config.SUPABASE_ANON_KEY.trim()
 
-    private var accessToken: String? = prefs.getString("access", null)
-    private var refreshToken: String? = prefs.getString("refresh", null)
-    var userId: String? = prefs.getString("uid", null)
-        private set
+    // Immer frisch aus dem Speicher lesen: App und Hintergrund-Prüfung teilen sich die Sitzung.
+    private val accessToken: String? get() = prefs.getString("access", null)
+    private val refreshToken: String? get() = prefs.getString("refresh", null)
+    val userId: String? get() = prefs.getString("uid", null)
 
     fun hatSitzung(): Boolean = refreshToken != null && userId != null
 
+    @Synchronized
     private fun speichereSitzung(o: JSONObject) {
-        accessToken = o.getString("access_token")
-        refreshToken = o.getString("refresh_token")
-        userId = o.getJSONObject("user").getString("id")
         prefs.edit()
-            .putString("access", accessToken)
-            .putString("refresh", refreshToken)
-            .putString("uid", userId)
-            .apply()
+            .putString("access", o.getString("access_token"))
+            .putString("refresh", o.getString("refresh_token"))
+            .putString("uid", o.getJSONObject("user").getString("id"))
+            .commit()
     }
 
     fun sitzungLoeschen() {
-        accessToken = null
-        refreshToken = null
-        userId = null
-        prefs.edit().remove("access").remove("refresh").remove("uid").apply()
+        prefs.edit().remove("access").remove("refresh").remove("uid").commit()
     }
 
     /** Registrierung mit Chef- oder Gruppen-Code. Liefert true, wenn direkt eine Sitzung besteht. */
