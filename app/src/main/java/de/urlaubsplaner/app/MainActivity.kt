@@ -20,7 +20,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Benachrichtigungen.kanalAnlegen(this)
         PruefWorker.planen(this)
         if (Build.VERSION.SDK_INT >= 33 && !Benachrichtigungen.erlaubt(this)) {
             erlaubnis.launch(Manifest.permission.POST_NOTIFICATIONS)

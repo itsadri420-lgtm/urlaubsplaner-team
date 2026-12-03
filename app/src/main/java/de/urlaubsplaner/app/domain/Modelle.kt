@@ -94,13 +94,17 @@ data class Antrag(
     val von: LocalDate,
     val bis: LocalDate,
     val typ: UrlaubsTyp,
-    val tage: Int,
+    val tage: Double,
     val status: AntragStatus,
     val nachricht: String,
     val bemerkungAdmin: String,
     val erstellt: LocalDate,
-    val entschiedenAm: LocalDate?
+    val entschiedenAm: LocalDate?,
+    val ersterHalb: Boolean = false,
+    val letzterHalb: Boolean = false
 ) {
+    val hatHalbtag: Boolean get() = ersterHalb || letzterHalb
+
     companion object {
         fun aus(o: JSONObject) = Antrag(
             id = o.getLong("id"),
@@ -108,12 +112,14 @@ data class Antrag(
             von = LocalDate.parse(o.getString("von")),
             bis = LocalDate.parse(o.getString("bis")),
             typ = UrlaubsTyp.von(o.text("typ")),
-            tage = o.optInt("tage", 0),
+            tage = o.optDouble("tage", 0.0).let { if (it.isNaN()) 0.0 else it },
             status = AntragStatus.von(o.text("status")),
             nachricht = o.text("nachricht"),
             bemerkungAdmin = o.text("bemerkung_admin"),
             erstellt = o.datum("erstellt") ?: LocalDate.now(),
-            entschiedenAm = o.datum("entschieden_am")
+            entschiedenAm = o.datum("entschieden_am"),
+            ersterHalb = o.optBoolean("erster_halb", false),
+            letzterHalb = o.optBoolean("letzter_halb", false)
         )
     }
 }
@@ -215,6 +221,36 @@ data class Sperre(val id: Long, val von: LocalDate, val bis: LocalDate, val beze
 
 data class Einstellungen(
     val bundesland: Bundesland = Bundesland.BW,
-    val maxAbwesend: Int = 2
+    val maxAbwesend: Int = 2,
+    val regeln: Regeln = Regeln()
 )
+
+/**
+ * Regeln für Resturlaub: automatisch ins Folgejahr übertragen, bis zu einem Stichtag nutzbar,
+ * optional begrenzt auf eine Höchstzahl Tage.
+ */
+data class Regeln(
+    val uebertragAuto: Boolean = true,
+    val verfallMonat: Int = 3,
+    val verfallTag: Int = 31,
+    val maxUebertrag: Int? = null
+) {
+    fun verfall(jahr: Int): LocalDate {
+        val m = LocalDate.of(jahr, verfallMonat.coerceIn(1, 12), 1)
+        return m.withDayOfMonth(verfallTag.coerceIn(1, m.lengthOfMonth()))
+    }
+
+    companion object {
+        fun aus(o: JSONObject) = Regeln(
+            uebertragAuto = o.optBoolean("uebertrag_auto", true),
+            verfallMonat = o.optInt("verfall_monat", 3),
+            verfallTag = o.optInt("verfall_tag", 31),
+            maxUebertrag = if (o.isNull("max_uebertrag") || !o.has("max_uebertrag")) null else o.optInt("max_uebertrag")
+        )
+    }
+}
+
+/** Urlaubstage schön anzeigen: 7 oder 7,5. */
+fun Double.tage(): String =
+    if (this % 1.0 == 0.0) this.toLong().toString() else String.format(java.util.Locale.GERMAN, "%.1f", this)
 

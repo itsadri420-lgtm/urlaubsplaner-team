@@ -137,6 +137,10 @@ class Api(context: Context) {
             roh.contains("row-level security", true) -> "Keine Berechtigung für diese Aktion."
             roh.contains("Invalid API key", true) -> "Der Server-Schlüssel ist falsch."
             roh.contains("rate limit", true) -> "Zu viele Versuche. Bitte kurz warten."
+            roh.contains("Token has expired", true) || roh.contains("otp_expired", true) ->
+                "Der Code ist ungültig oder abgelaufen."
+            roh.contains("Error sending recovery email", true) || roh.contains("sending", true) && roh.contains("email", true) ->
+                "Die E-Mail konnte nicht gesendet werden. Der Admin muss in Supabase den E-Mail-Versand (SMTP) einrichten."
             roh.isBlank() -> "Serverfehler ($code)"
             else -> roh
         }
@@ -156,12 +160,12 @@ class Api(context: Context) {
         }
     }
 
-    private fun rest(methode: String, pfad: String, body: String?): String {
+    private fun rest(methode: String, pfad: String, body: String?, prefer: String = "return=representation"): String {
         val daten = mitSitzung { token ->
             val b = Request.Builder()
                 .url("$url/rest/v1/$pfad")
                 .header("apikey", key)
-                .header("Prefer", "return=representation")
+                .header("Prefer", prefer)
                 .method(methode, body?.toRequestBody(jsonTyp))
             if (token != null) b.header("Authorization", "Bearer $token")
             b.build()
@@ -180,6 +184,35 @@ class Api(context: Context) {
     fun loeschen(pfad: String): JSONArray = JSONArray(rest("DELETE", pfad, null).ifBlank { "[]" })
 
     fun rpc(name: String, args: JSONObject): String = rest("POST", "rpc/$name", args.toString()).trim()
+
+    /** Einfügen oder (bei gleichem Schlüssel) aktualisieren. */
+    fun upsert(tabelle: String, o: JSONObject): JSONArray =
+        JSONArray(rest("POST", tabelle, o.toString(), "resolution=merge-duplicates,return=representation").ifBlank { "[]" })
+
+    // ------------------------------------------------------------ Passwort vergessen
+
+    /** Schickt eine E-Mail mit einem Code zum Zurücksetzen des Passworts. */
+    fun passwortVergessen(email: String) {
+        auth("recover", JSONObject().put("email", email.trim()))
+    }
+
+    /** Prüft den Code aus der E-Mail und setzt ein neues Passwort. Danach ist man angemeldet. */
+    fun passwortZuruecksetzen(email: String, code: String, neu: String) {
+        val r = auth(
+            "verify",
+            JSONObject().put("type", "recovery").put("email", email.trim()).put("token", code.trim())
+        )
+        if (!r.has("access_token")) throw ApiFehler("Der Code ist ungültig oder abgelaufen.")
+        speichereSitzung(r)
+        mitSitzung { token ->
+            Request.Builder()
+                .url("$url/auth/v1/user")
+                .header("apikey", key)
+                .header("Authorization", "Bearer $token")
+                .put(JSONObject().put("password", neu).toString().toRequestBody(jsonTyp))
+                .build()
+        }
+    }
 
     // ------------------------------------------------------------ Fotos (privater Speicher "nachweise")
 

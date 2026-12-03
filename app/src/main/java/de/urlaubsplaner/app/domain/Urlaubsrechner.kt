@@ -10,21 +10,28 @@ data class RechnerKontext(
 )
 
 /**
- * Urlaubskonto für ein Jahr.
+ * Urlaubskonto für ein Jahr (alle Werte in Tagen, halbe Tage möglich).
  * genommen = genehmigte Tage bis heute, geplant = genehmigte Tage ab morgen,
  * beantragt = noch nicht entschiedene Tage (werden getrennt geführt).
+ * uebertrag = Resturlaub aus dem Vorjahr, verfallen = davon bereits verfallen,
+ * drohtVerfall = davon noch nicht verplant und verfällt am [verfallDatum].
+ * krankGutgeschrieben = genehmigte Urlaubstage, an denen eine Krankmeldung mit Nachweis vorliegt.
  */
 data class Bilanz(
     val jahr: Int,
     val anspruch: Int,
-    val uebertrag: Int,
-    val genommen: Int,
-    val geplant: Int,
-    val beantragt: Int
+    val uebertrag: Double,
+    val verfallen: Double,
+    val drohtVerfall: Double,
+    val verfallDatum: LocalDate?,
+    val genommen: Double,
+    val geplant: Double,
+    val beantragt: Double,
+    val krankGutgeschrieben: Double
 ) {
-    val gesamt: Int get() = anspruch + uebertrag
-    val verfuegbar: Int get() = gesamt - genommen - geplant
-    val nachOffenen: Int get() = verfuegbar - beantragt
+    val gesamt: Double get() = anspruch + uebertrag - verfallen
+    val verfuegbar: Double get() = gesamt - genommen - geplant
+    val nachOffenen: Double get() = verfuegbar - beantragt
 }
 
 data class Spitze(val anzahl: Int, val tag: LocalDate?)
@@ -44,49 +51,105 @@ object Urlaubsrechner {
     fun istArbeitstag(tag: LocalDate, k: RechnerKontext): Boolean =
         !Feiertage.istFeiertag(tag, k.land) && tag.dayOfWeek in k.arbeitstage
 
+    /** Ganze Arbeitstage im Zeitraum (z. B. für Krankmeldungen). */
     fun urlaubstage(von: LocalDate, bis: LocalDate, k: RechnerKontext): Int =
         tage(von, bis).count { istArbeitstag(it, k) }
 
-    private fun spaeter(a: LocalDate, b: LocalDate) = if (a.isAfter(b)) a else b
-    private fun frueher(a: LocalDate, b: LocalDate) = if (a.isBefore(b)) a else b
-
-    /** Urlaubstage eines Zeitraums, die in ein bestimmtes Jahr fallen. */
-    fun urlaubstageImJahr(von: LocalDate, bis: LocalDate, jahr: Int, k: RechnerKontext): Int {
-        val v = spaeter(von, LocalDate.of(jahr, 1, 1))
-        val b = frueher(bis, LocalDate.of(jahr, 12, 31))
-        return urlaubstage(v, b, k)
+    /** Wie viel ein Tag eines Antrags zählt: 1 oder 0,5 bei halben Tagen. */
+    fun gewicht(von: LocalDate, bis: LocalDate, ersterHalb: Boolean, letzterHalb: Boolean, d: LocalDate): Double = when {
+        von == bis -> if (ersterHalb || letzterHalb) 0.5 else 1.0
+        d == von && ersterHalb -> 0.5
+        d == bis && letzterHalb -> 0.5
+        else -> 1.0
     }
 
-    fun bilanz(
-        jahr: Int,
-        antraege: List<Antrag>,
+    /** Urlaubstage eines Zeitraums mit halben Tagen, optional nur innerhalb eines Jahres. */
+    fun antragTage(
+        von: LocalDate,
+        bis: LocalDate,
+        ersterHalb: Boolean,
+        letzterHalb: Boolean,
         k: RechnerKontext,
-        anspruch: Int,
-        uebertrag: Int,
-        heute: LocalDate = LocalDate.now(),
-        ohneId: Long? = null
-    ): Bilanz {
-        var genommen = 0
-        var geplant = 0
-        var beantragt = 0
-        val jahrStart = LocalDate.of(jahr, 1, 1)
-        val jahrEnde = LocalDate.of(jahr, 12, 31)
-        for (a in antraege) {
+        jahr: Int? = null
+    ): Double = tage(von, bis)
+        .filter { (jahr == null || it.year == jahr) && istArbeitstag(it, k) }
+        .sumOf { gewicht(von, bis, ersterHalb, letzterHalb, it) }
+
+    fun antragTage(a: Antrag, k: RechnerKontext, jahr: Int? = null): Double =
+        antragTage(a.von, a.bis, a.ersterHalb, a.letzterHalb, k, jahr)
+
+    /** Ganze Arbeitstage im Jahr (für Krankmeldungen). */
+    fun urlaubstageImJahr(von: LocalDate, bis: LocalDate, jahr: Int, k: RechnerKontext): Int =
+        tage(von, bis).count { it.year == jahr && istArbeitstag(it, k) }
+
+    /** Alles, was für das Urlaubskonto einer Person nötig ist. */
+    class Konto(
+        val antraege: List<Antrag>,
+        val k: RechnerKontext,
+        val anspruch: Int,
+        val startUebertrag: Int,
+        val startJahr: Int,
+        val regeln: Regeln,
+        val krank: List<Krankmeldung>
+    )
+
+    private fun krankMitNachweis(d: LocalDate, krank: List<Krankmeldung>) =
+        krank.any { it.hatNachweis && !d.isBefore(it.von) && !d.isAfter(it.bis) }
+
+    /** Resturlaub, der ins Jahr übertragen wird. */
+    fun uebertrag(jahr: Int, konto: Konto, heute: LocalDate): Double = when {
+        jahr < konto.startJahr -> 0.0
+        jahr == konto.startJahr -> konto.startUebertrag.toDouble()
+        !konto.regeln.uebertragAuto -> 0.0
+        else -> {
+            val rest = bilanz(jahr - 1, konto, heute).verfuegbar.coerceAtLeast(0.0)
+            konto.regeln.maxUebertrag?.let { minOf(rest, it.toDouble()) } ?: rest
+        }
+    }
+
+    fun bilanz(jahr: Int, konto: Konto, heute: LocalDate = LocalDate.now(), ohneId: Long? = null): Bilanz {
+        val k = konto.k
+        var genommen = 0.0
+        var geplant = 0.0
+        var beantragt = 0.0
+        var gutgeschrieben = 0.0
+        val rest = uebertrag(jahr, konto, heute)
+        val verfallDatum = if (rest > 0) konto.regeln.verfall(jahr) else null
+        var vorVerfall = 0.0
+
+        for (a in konto.antraege) {
             if (a.id == ohneId) continue
             if (!a.typ.zaehltGegenAnspruch) continue
-            when (a.status) {
-                AntragStatus.GENEHMIGT -> {
-                    for (d in tage(spaeter(a.von, jahrStart), frueher(a.bis, jahrEnde))) {
-                        if (istArbeitstag(d, k)) {
-                            if (d.isAfter(heute)) geplant++ else genommen++
-                        }
-                    }
+            if (a.status != AntragStatus.GENEHMIGT && a.status != AntragStatus.BEANTRAGT) continue
+            for (d in tage(a.von, a.bis)) {
+                if (d.year != jahr || !istArbeitstag(d, k)) continue
+                val g = gewicht(a.von, a.bis, a.ersterHalb, a.letzterHalb, d)
+                if (a.status == AntragStatus.BEANTRAGT) {
+                    beantragt += g
+                    continue
                 }
-                AntragStatus.BEANTRAGT -> beantragt += urlaubstageImJahr(a.von, a.bis, jahr, k)
-                else -> {}
+                if (krankMitNachweis(d, konto.krank)) {
+                    gutgeschrieben += g
+                    continue
+                }
+                if (d.isAfter(heute)) geplant += g else genommen += g
+                if (verfallDatum != null && !d.isAfter(verfallDatum)) vorVerfall += g
             }
         }
-        return Bilanz(jahr, anspruch, uebertrag, genommen, geplant, beantragt)
+        val ungenutzt = (rest - vorVerfall).coerceAtLeast(0.0)
+        val vorbei = verfallDatum != null && heute.isAfter(verfallDatum)
+        return Bilanz(
+            jahr = jahr,
+            anspruch = konto.anspruch,
+            uebertrag = rest,
+            verfallen = if (vorbei) ungenutzt else 0.0,
+            drohtVerfall = if (!vorbei && verfallDatum != null) ungenutzt else 0.0,
+            verfallDatum = verfallDatum,
+            genommen = genommen,
+            geplant = geplant,
+            beantragt = beantragt,
+            krankGutgeschrieben = gutgeschrieben
+        )
     }
 
     fun ueberschneidet(aVon: LocalDate, aBis: LocalDate, bVon: LocalDate, bBis: LocalDate): Boolean =
