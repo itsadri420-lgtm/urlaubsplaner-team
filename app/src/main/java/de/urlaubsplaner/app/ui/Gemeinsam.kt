@@ -73,7 +73,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import de.urlaubsplaner.app.domain.Antrag
 import de.urlaubsplaner.app.domain.AntragStatus
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.ui.theme.Marke
 import java.io.File
 import java.time.LocalDate
@@ -222,10 +224,18 @@ fun AnimierteZahl(wert: Int, style: TextStyle, modifier: Modifier = Modifier, fa
     Text("$angezeigt", style = style, color = farbe, modifier = modifier)
 }
 
+/** Urlaubstage (auch halbe) mit Zähl-Animation, z. B. "7" oder "7,5". */
+@Composable
+fun AnimierteTage(wert: Double, style: TextStyle, modifier: Modifier = Modifier, farbe: Color = Color.Unspecified) {
+    val angezeigt by animateFloatAsState(wert.toFloat(), tween(900, easing = FastOutSlowInEasing), label = "tage")
+    val gerundet = Math.round(angezeigt * 2) / 2.0
+    Text(gerundet.tage(), style = style, color = farbe, modifier = modifier)
+}
+
 /** Ring, der den Anteil der freien Urlaubstage zeigt. */
 @Composable
-fun UrlaubsRing(verfuegbar: Int, gesamt: Int, modifier: Modifier = Modifier, dicke: Dp = 12.dp) {
-    val ziel = if (gesamt <= 0) 0f else (verfuegbar.toFloat() / gesamt).coerceIn(0f, 1f)
+fun UrlaubsRing(verfuegbar: Double, gesamt: Double, modifier: Modifier = Modifier, dicke: Dp = 12.dp) {
+    val ziel = if (gesamt <= 0.0) 0f else (verfuegbar / gesamt).toFloat().coerceIn(0f, 1f)
     val anteil by animateFloatAsState(ziel, tween(1300, easing = FastOutSlowInEasing), label = "ring")
     Canvas(modifier) {
         val st = dicke.toPx()
@@ -362,6 +372,25 @@ fun mailSchreiben(c: Context, an: String, betreff: String, text: String) {
         c.startActivity(i)
     } catch (e: ActivityNotFoundException) {
         Toast.makeText(c, "Keine E-Mail-App gefunden", Toast.LENGTH_LONG).show()
+    }
+}
+
+/** Öffnet die Kalender-App mit einem ganztägigen Urlaubstermin zum Speichern. */
+fun kalenderEintragen(c: Context, a: Antrag, titel: String = "Urlaub") {
+    val start = a.von.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    val ende = a.bis.plusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+    val i = Intent(Intent.ACTION_INSERT)
+        .setData(android.provider.CalendarContract.Events.CONTENT_URI)
+        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, ende)
+        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, true)
+        .putExtra(android.provider.CalendarContract.Events.TITLE, titel)
+        .putExtra(android.provider.CalendarContract.Events.DESCRIPTION, a.nachricht)
+        .putExtra(android.provider.CalendarContract.Events.AVAILABILITY, android.provider.CalendarContract.Events.AVAILABILITY_FREE)
+    try {
+        c.startActivity(i)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(c, "Keine Kalender-App gefunden", Toast.LENGTH_LONG).show()
     }
 }
 

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.urlaubsplaner.app.domain.Gruppe
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.ui.theme.Marke
 import java.time.LocalDate
 
@@ -163,7 +164,7 @@ fun GruppeScreen(vm: AppVM, gid: Long, navi: Navi) {
                     Column(Modifier.padding(start = 12.dp).weight(1f)) {
                         Text(p.anzeigeName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "${b.verfuegbar} von ${b.gesamt} Tagen frei (${vm.jahr})",
+                            "${b.verfuegbar.tage()} von ${b.gesamt.tage()} Tagen frei (${vm.jahr})",
                             style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
                         )
                     }
@@ -291,4 +292,5 @@ fun GruppeDialog(vm: AppVM, g: Gruppe?, onClose: () -> Unit) {
         dismissButton = { TextButton(onClick = onClose) { Text("Abbrechen") } }
     )
 }
+
 

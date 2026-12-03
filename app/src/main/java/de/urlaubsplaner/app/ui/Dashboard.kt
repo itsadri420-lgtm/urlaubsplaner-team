@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.urlaubsplaner.app.domain.AntragStatus
 import de.urlaubsplaner.app.domain.Feiertage
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.ui.theme.Marke
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -69,7 +70,7 @@ fun Dashboard(vm: AppVM, navi: Navi, onTeam: () -> Unit, onAntraege: () -> Unit)
                         Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
                             UrlaubsRing(b.verfuegbar, b.gesamt, Modifier.size(132.dp))
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                AnimierteZahl(b.verfuegbar, MaterialTheme.typography.displaySmall)
+                                AnimierteTage(b.verfuegbar, MaterialTheme.typography.displaySmall)
                                 Text("Tage frei", style = MaterialTheme.typography.labelMedium, color = Marke.TextLeise)
                             }
                         }
@@ -83,11 +84,14 @@ fun Dashboard(vm: AppVM, navi: Navi, onTeam: () -> Unit, onAntraege: () -> Unit)
                                     Icon(Icons.Default.KeyboardArrowRight, "Folgejahr")
                                 }
                             }
-                            Text("von ${b.gesamt} Tagen", color = Marke.TextLeise)
-                            if (b.uebertrag > 0) Text("inkl. ${b.uebertrag} Resturlaub", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
+                            Text("von ${b.gesamt.tage()} Tagen", color = Marke.TextLeise)
+                            if (b.uebertrag > 0) Text("inkl. ${b.uebertrag.tage()} Resturlaub", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
+                            if (b.krankGutgeschrieben > 0) {
+                                Text("+${b.krankGutgeschrieben.tage()} gutgeschrieben (krank im Urlaub)", style = MaterialTheme.typography.bodySmall, color = Marke.Gruen)
+                            }
                             if (b.beantragt > 0) {
                                 Text(
-                                    "Nach offenen Anträgen: ${b.nachOffenen}",
+                                    "Nach offenen Anträgen: ${b.nachOffenen.tage()}",
                                     style = MaterialTheme.typography.bodySmall, color = Marke.Gelb
                                 )
                             }
@@ -108,7 +112,19 @@ fun Dashboard(vm: AppVM, navi: Navi, onTeam: () -> Unit, onAntraege: () -> Unit)
             }
         }
         if (b.nachOffenen < 0) {
-            item { Warnung("Deine offenen Anträge übersteigen die verfügbaren Tage um ${-b.nachOffenen}.") }
+            item { Warnung("Deine offenen Anträge übersteigen die verfügbaren Tage um ${(-b.nachOffenen).tage()}.") }
+        }
+        val vd = b.verfallDatum
+        if (b.drohtVerfall > 0 && vd != null) {
+            item {
+                Warnung(
+                    "${b.drohtVerfall.tage()} Tage Resturlaub sind noch nicht verplant und verfallen am ${vd.kurz()}. " +
+                        "Plane sie vorher ein!"
+                )
+            }
+        }
+        if (b.verfallen > 0 && vd != null) {
+            item { Hinweis("${b.verfallen.tage()} Tage Resturlaub sind am ${vd.kurz()} verfallen.") }
         }
 
         if (p.istChef || p.istAdmin) {
@@ -258,6 +274,20 @@ fun Dashboard(vm: AppVM, navi: Navi, onTeam: () -> Unit, onAntraege: () -> Unit)
 }
 
 @Composable
+fun Kachel(titel: String, wert: Double, farbe: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(farbe.copy(alpha = 0.10f))
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AnimierteTage(wert, MaterialTheme.typography.titleLarge, farbe = farbe)
+        Text(titel, style = MaterialTheme.typography.labelSmall, color = Marke.TextLeise, maxLines = 1)
+    }
+}
+
+@Composable
 fun Kachel(titel: String, wert: Int, farbe: Color, modifier: Modifier = Modifier) {
     Column(
         modifier
@@ -270,5 +300,4 @@ fun Kachel(titel: String, wert: Int, farbe: Color, modifier: Modifier = Modifier
         Text(titel, style = MaterialTheme.typography.labelSmall, color = Marke.TextLeise, maxLines = 1)
     }
 }
-
 
