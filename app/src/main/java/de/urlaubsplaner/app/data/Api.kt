@@ -203,36 +203,4 @@ class Api(context: Context) {
             JSONObject().put("type", "recovery").put("email", email.trim()).put("token", code.trim())
         )
         if (!r.has("access_token")) throw ApiFehler("Der Code ist ungültig oder abgelaufen.")
-        speichereSitzung(r)
-        mitSitzung { token ->
-            Request.Builder()
-                .url("$url/auth/v1/user")
-                .header("apikey", key)
-                .header("Authorization", "Bearer $token")
-                .put(JSONObject().put("password", neu).toString().toRequestBody(jsonTyp))
-                .build()
-        }
-    }
-
-    // ------------------------------------------------------------ Fotos (privater Speicher "nachweise")
-
-    private fun speicher(methode: String, teil: String, body: RequestBody?): ByteArray = mitSitzung { token ->
-        val b = Request.Builder()
-            .url("$url/storage/v1/$teil")
-            .header("apikey", key)
-            .method(methode, body)
-        if (token != null) b.header("Authorization", "Bearer $token")
-        b.build()
-    }
-
-    fun fotoHochladen(pfad: String, daten: ByteArray) {
-        speicher("POST", "object/nachweise/$pfad", daten.toRequestBody("image/jpeg".toMediaType()))
-    }
-
-    fun fotoLaden(pfad: String): ByteArray = speicher("GET", "object/authenticated/nachweise/$pfad", null)
-
-    fun fotoLoeschen(pfad: String) {
-        speicher("DELETE", "object/nachweise/$pfad", null)
-    }
-}
-
+        speicher
