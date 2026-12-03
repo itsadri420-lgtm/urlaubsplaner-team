@@ -56,6 +56,7 @@ import de.urlaubsplaner.app.domain.AntragStatus
 import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.Urlaubsrechner
 import de.urlaubsplaner.app.domain.UrlaubsTyp
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.pdf.AntragPdf
 import de.urlaubsplaner.app.pdf.PdfStil
 import de.urlaubsplaner.app.ui.theme.Marke
@@ -65,7 +66,7 @@ import java.io.File
 fun AntragKarte(
     a: Antrag,
     name: String?,
-    tage: Int,
+    tage: Double,
     zusatz: @Composable ColumnScope.() -> Unit = {},
     aktionen: @Composable RowScope.() -> Unit
 ) {
@@ -83,7 +84,9 @@ fun AntragKarte(
         }
         Text(zeitraum(a.von, a.bis), style = MaterialTheme.typography.titleMedium)
         Text(
-            "$tage Urlaubstage" + if (!a.typ.zaehltGegenAnspruch) " · zählt nicht vom Anspruch" else "",
+            "${tage.tage()} Urlaubstage" +
+                (if (a.hatHalbtag) " · mit halbem Tag" else "") +
+                if (!a.typ.zaehltGegenAnspruch) " · zählt nicht vom Anspruch" else "",
             color = Marke.Gelb
         )
         if (a.nachricht.isNotBlank()) Text("„${a.nachricht}“", fontStyle = FontStyle.Italic, color = Marke.TextLeise)
@@ -102,6 +105,7 @@ fun AntragKarte(
 
 @Composable
 fun AntragsListe(vm: AppVM, navi: Navi) {
+    val c = LocalContext.current
     var loeschen by remember { mutableStateOf<Antrag?>(null) }
     var zurueck by remember { mutableStateOf<Antrag?>(null) }
 
@@ -122,7 +126,16 @@ fun AntragsListe(vm: AppVM, navi: Navi) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item { Text("Meine Anträge", style = MaterialTheme.typography.headlineSmall) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Meine Anträge", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    if (vm.antraege.any { it.status == AntragStatus.GENEHMIGT }) {
+                        TextButton(onClick = {
+                            vm.kalenderExport { f -> dateiTeilen(c, f, "text/calendar", "Urlaube in Kalender übernehmen") }
+                        }) { Text("📅 Alle in Kalender") }
+                    }
+                }
+            }
             if (vm.antraege.isEmpty()) {
                 item { Hinweis("Noch keine Anträge. Tippe unten auf „Neuer Antrag“.") }
             }
@@ -138,6 +151,9 @@ fun AntragsListe(vm: AppVM, navi: Navi) {
                             AntragStatus.BEANTRAGT -> {
                                 TextButton(onClick = { zurueck = a }) { Text("Zurückziehen") }
                                 TextButton(onClick = { navi.oeffnen(Ansicht.Formular(a, null)) }) { Text("Bearbeiten") }
+                            }
+                            AntragStatus.GENEHMIGT -> {
+                                TextButton(onClick = { kalenderEintragen(c, a) }) { Text("📅 Kalender") }
                             }
                             else -> {}
                         }
@@ -187,6 +203,8 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
     var bis by remember { mutableStateOf(vorhanden?.bis) }
     var typ by remember { mutableStateOf(vorhanden?.typ ?: UrlaubsTyp.ERHOLUNG) }
     var nachricht by remember { mutableStateOf(vorhanden?.nachricht ?: "") }
+    var ersterHalb by remember { mutableStateOf(vorhanden?.ersterHalb ?: false) }
+    var letzterHalb by remember { mutableStateOf(vorhanden?.letzterHalb ?: false) }
     var dialog by remember { mutableStateOf(0) }
     val k = vm.kontext(fuer)
 
@@ -225,6 +243,23 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
                 }
             }
             Auswahl("Urlaubsart", typ, UrlaubsTyp.values().toList(), { it.anzeige }) { typ = it }
+            val v0 = von
+            val b0 = bis
+            if (v0 != null && b0 != null && !b0.isBefore(v0)) {
+                if (v0 == b0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = ersterHalb, onCheckedChange = { ersterHalb = it; letzterHalb = false })
+                        Text("Nur halber Tag")
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = ersterHalb, onCheckedChange = { ersterHalb = it })
+                        Text("Erster Tag halb", Modifier.weight(1f))
+                        Checkbox(checked = letzterHalb, onCheckedChange = { letzterHalb = it })
+                        Text("Letzter Tag halb")
+                    }
+                }
+            }
             OutlinedTextField(
                 nachricht, { nachricht = it.take(500) },
                 label = { Text(if (fuerAndere) "Notiz (optional)" else "Nachricht an den Chef (optional)") },
@@ -238,12 +273,13 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
                 if (b.isBefore(v)) {
                     Warnung("Das Ende liegt vor dem Beginn.")
                 } else {
-                    val tage = Urlaubsrechner.urlaubstage(v, b, k)
+                    val lh = letzterHalb && v != b
+                    val tage = Urlaubsrechner.antragTage(v, b, ersterHalb, lh, k)
                     kannSenden = tage > 0
                     Karte(akzent = Marke.Gelb) {
                         Text(zeitraum(v, b), style = MaterialTheme.typography.labelLarge, color = Marke.TextLeise)
                         Row(verticalAlignment = Alignment.Bottom) {
-                            AnimierteZahl(tage, MaterialTheme.typography.displaySmall, farbe = Marke.Gelb)
+                            AnimierteTage(tage, MaterialTheme.typography.displaySmall, farbe = Marke.Gelb)
                             Text(" Urlaubstage", Modifier.padding(bottom = 6.dp))
                         }
                         Text(
@@ -251,8 +287,8 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
                             style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
                         )
                     }
-                    if (tage == 0) Warnung("Im Zeitraum liegt kein Arbeitstag – dafür braucht es keinen Urlaub.")
-                    vm.pruefen(fuer, vorhanden?.id, v, b, typ).forEach { Warnung(it) }
+                    if (tage == 0.0) Warnung("Im Zeitraum liegt kein Arbeitstag – dafür braucht es keinen Urlaub.")
+                    vm.pruefen(fuer, vorhanden?.id, v, b, typ, ersterHalb, lh).forEach { Warnung(it) }
                     val kollegen = vm.kollegenImZeitraum(fuer, v, b)
                     if (kollegen.isNotEmpty()) {
                         Karte(akzent = Marke.Cyan) {
@@ -272,7 +308,7 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
                     enabled = kannSenden && !vm.laedt,
                     onClick = {
                         if (v != null && b != null) {
-                            vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.GENEHMIGT, onFertig)
+                            vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.GENEHMIGT, ersterHalb, letzterHalb && v != b, onFertig)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Marke.Gruen),
@@ -285,7 +321,7 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
                         enabled = kannSenden && !vm.laedt,
                         onClick = {
                             if (v != null && b != null) {
-                                vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.ENTWURF, onFertig)
+                                vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.ENTWURF, ersterHalb, letzterHalb && v != b, onFertig)
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -294,7 +330,7 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> 
                         enabled = kannSenden && !vm.laedt,
                         onClick = {
                             if (v != null && b != null) {
-                                vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.BEANTRAGT, onFertig)
+                                vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.BEANTRAGT, ersterHalb, letzterHalb && v != b, onFertig)
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Marke.Gelb, contentColor = Marke.Navy),
@@ -449,5 +485,4 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
         dismissButton = { TextButton(onClick = onClose) { Text("Schließen") } }
     )
 }
-
 

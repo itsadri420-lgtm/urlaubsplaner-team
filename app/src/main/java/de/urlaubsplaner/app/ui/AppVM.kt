@@ -24,6 +24,11 @@ import de.urlaubsplaner.app.domain.Gruppe
 import de.urlaubsplaner.app.domain.Krankmeldung
 import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.RechnerKontext
+import de.urlaubsplaner.app.domain.Regeln
+import de.urlaubsplaner.app.domain.tage
+import de.urlaubsplaner.app.export.Ics
+import de.urlaubsplaner.app.export.Xlsx
+import de.urlaubsplaner.app.notify.Push
 import de.urlaubsplaner.app.domain.Sperre
 import de.urlaubsplaner.app.domain.TeamMitglied
 import de.urlaubsplaner.app.domain.Urlaubsrechner
@@ -76,6 +81,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     var gruppen by mutableStateOf<List<Gruppe>>(emptyList())
         private set
     var krank by mutableStateOf<List<Krankmeldung>>(emptyList())
+        private set
+    var chefRegeln by mutableStateOf<Map<String, Regeln>>(emptyMap())
         private set
 
     var jahr by mutableStateOf(LocalDate.now().year)
@@ -150,6 +157,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun abmelden() {
         aktion {
+            val token = Push.gespeicherterToken(getApplication<Application>())
+            if (token != null) {
+                try {
+                    io { api.rpc("geraet_abmelden", JSONObject().put("token", token)) }
+                } catch (_: Exception) {
+                }
+                Push.abgemeldet(getApplication<Application>())
+            }
             io { api.abmelden() }
             profil = null
             antraege = emptyList()
@@ -196,7 +211,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val e = io { api.liste("einstellungen?id=eq.1&select=*") }
         einstellungen = if (e.length() > 0) {
             val o = e.getJSONObject(0)
-            Einstellungen(Bundesland.vonKuerzel(o.optString("bundesland")), o.optInt("max_abwesend", 2))
+            Einstellungen(Bundesland.vonKuerzel(o.optString("bundesland")), o.optInt("max_abwesend", 2), Regeln.aus(o))
         } else {
             Einstellungen()
         }
@@ -204,6 +219,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         meineKrank = io { api.liste("krankmeldungen?user_id=eq.$uid&select=*&order=von.desc") }.alle { Krankmeldung.aus(it) }
         abwesenheiten = io { api.liste("abwesenheiten?select=*&order=von.asc") }.alle { Abwesenheit.aus(it) }
         sperren = io { api.liste("sperren?select=*&order=von.asc") }.alle { Sperre.aus(it) }
+        chefRegeln = io { api.liste("chef_regeln?select=*") }.alle { it.getString("chef_id") to Regeln.aus(it) }.toMap()
 
         if (p.rolle == "mitarbeiter") {
             gruppeInfo = io { api.liste("meine_gruppe_info?select=*") }.alle { Gruppe.aus(it) }.firstOrNull()
@@ -221,6 +237,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             krank = io { api.liste("krankmeldungen?user_id=neq.$uid&select=*&order=von.desc") }.alle { Krankmeldung.aus(it) }
         }
         phase = Phase.APP
+        pushRegistrieren()
+    }
+
+    /** Meldet dieses Handy für Sofort-Benachrichtigungen an (nur wenn Firebase eingerichtet ist). */
+    private fun pushRegistrieren() {
+        viewModelScope.launch {
+            try {
+                val token = Push.token(getApplication<Application>()) ?: return@launch
+                io { api.rpc("geraet_registrieren", JSONObject().put("token", token)) }
+                Push.registriert(getApplication<Application>(), token)
+            } catch (_: Exception) {
+                // Ohne Push funktioniert die App trotzdem (Hintergrund-Prüfung)
+            }
+        }
     }
 
     fun codeEinloesen(code: String) {
@@ -251,14 +281,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun krankVon(p: Profil): List<Krankmeldung> =
         if (p.id == profil?.id) meineKrank else krank.filter { it.userId == p.id }
 
-    fun bilanz(p: Profil, j: Int): Bilanz =
-        Urlaubsrechner.bilanz(j, antraegeVon(p), kontext(p), p.jahresurlaub, p.uebertragFuer(j))
+    /** Regeln für Resturlaub: vom Chef der Person, sonst die allgemeinen vom Admin. */
+    fun regelnFuer(p: Profil): Regeln = p.chefId?.let { chefRegeln[it] } ?: einstellungen.regeln
+
+    fun konto(p: Profil, antraegeListe: List<Antrag> = antraegeVon(p)) = Urlaubsrechner.Konto(
+        antraege = antraegeListe,
+        k = kontext(p),
+        anspruch = p.jahresurlaub,
+        startUebertrag = p.uebertrag,
+        startJahr = p.uebertragJahr,
+        regeln = regelnFuer(p),
+        krank = krankVon(p)
+    )
+
+    fun bilanz(p: Profil, j: Int): Bilanz = Urlaubsrechner.bilanz(j, konto(p))
 
     fun eigeneBilanz(j: Int): Bilanz? = profil?.let { bilanz(it, j) }
 
-    fun tageFuer(a: Antrag): Int {
+    fun tageFuer(a: Antrag): Double {
         val p = profilVon(a.userId) ?: return a.tage
-        return Urlaubsrechner.urlaubstage(a.von, a.bis, kontext(p))
+        return Urlaubsrechner.antragTage(a, kontext(p))
     }
 
     fun krankTage(p: Profil, j: Int): Int {
@@ -300,19 +342,27 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         sperren.filter { it.chefId == null || it.chefId == p.chefId || it.chefId == p.id }
 
     /** Alle Warnungen zu einem (geplanten) Antrag. Es wird nichts automatisch abgelehnt. */
-    fun pruefen(p: Profil, ohneId: Long?, von: LocalDate, bis: LocalDate, typ: UrlaubsTyp): List<String> {
+    fun pruefen(
+        p: Profil,
+        ohneId: Long?,
+        von: LocalDate,
+        bis: LocalDate,
+        typ: UrlaubsTyp,
+        ersterHalb: Boolean = false,
+        letzterHalb: Boolean = false
+    ): List<String> {
         val k = kontext(p)
         val eigene = antraegeVon(p)
         val w = mutableListOf<String>()
         if (typ.zaehltGegenAnspruch) {
             for (j in von.year..bis.year) {
-                val tageJ = Urlaubsrechner.urlaubstageImJahr(von, bis, j, k)
-                if (tageJ == 0) continue
-                val b = Urlaubsrechner.bilanz(j, eigene, k, p.jahresurlaub, p.uebertragFuer(j), ohneId = ohneId)
+                val tageJ = Urlaubsrechner.antragTage(von, bis, ersterHalb, letzterHalb, k, j)
+                if (tageJ == 0.0) continue
+                val b = Urlaubsrechner.bilanz(j, konto(p, eigene), ohneId = ohneId)
                 if (tageJ > b.verfuegbar) {
-                    w += "Nicht genug Urlaubstage $j: benötigt $tageJ, verfügbar ${b.verfuegbar}."
+                    w += "Nicht genug Urlaubstage $j: benötigt ${tageJ.tage()}, verfügbar ${b.verfuegbar.tage()}."
                 } else if (tageJ > b.nachOffenen) {
-                    w += "Mit den offenen Anträgen reichen die Tage $j nicht: benötigt $tageJ, danach frei ${b.nachOffenen}."
+                    w += "Mit den offenen Anträgen reichen die Tage $j nicht: benötigt ${tageJ.tage()}, danach frei ${b.nachOffenen.tage()}."
                 }
             }
         }
@@ -350,15 +400,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         typ: UrlaubsTyp,
         nachricht: String,
         status: AntragStatus,
+        ersterHalb: Boolean,
+        letzterHalb: Boolean,
         onFertig: () -> Unit
     ) {
         aktion {
-            val tage = Urlaubsrechner.urlaubstage(von, bis, kontext(fuer))
+            val tage = Urlaubsrechner.antragTage(von, bis, ersterHalb, letzterHalb, kontext(fuer))
             val o = JSONObject()
                 .put("von", von.toString())
                 .put("bis", bis.toString())
                 .put("typ", typ.name)
                 .put("tage", tage)
+                .put("erster_halb", ersterHalb)
+                .put("letzter_halb", letzterHalb && von != bis)
                 .put("nachricht", nachricht.trim())
                 .put("status", status.name)
             if (id == null) {
@@ -486,6 +540,105 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         aktion {
             io { api.rpc("chef_code_aendern", JSONObject().put("neu", neu)) }
             meldung = "Chef-Code geändert."
+        }
+    }
+
+    /** Regeln für Resturlaub speichern: chefId = null -> allgemeine Regeln (nur Admin). */
+    fun regelnSpeichern(chefId: String?, r: Regeln) {
+        aktion {
+            val o = JSONObject()
+                .put("uebertrag_auto", r.uebertragAuto)
+                .put("verfall_monat", r.verfallMonat)
+                .put("verfall_tag", r.verfallTag)
+                .put("max_uebertrag", r.maxUebertrag ?: JSONObject.NULL)
+            if (chefId == null) {
+                val e = io { api.aendern("einstellungen?id=eq.1", o) }
+                if (e.length() == 0) throw ApiFehler("Regeln wurden nicht gespeichert.")
+            } else {
+                o.put("chef_id", chefId)
+                io { api.upsert("chef_regeln", o) }
+            }
+            laden()
+            meldung = "Regeln gespeichert."
+        }
+    }
+
+    // ------------------------------------------------------------ Passwort vergessen
+
+    fun passwortVergessen(email: String, onGesendet: () -> Unit) {
+        aktion {
+            io { api.passwortVergessen(email) }
+            meldung = "Wenn die Adresse registriert ist, kommt gleich eine E-Mail mit Code."
+            onGesendet()
+        }
+    }
+
+    fun passwortZuruecksetzen(email: String, code: String, neu: String) {
+        aktion {
+            io { api.passwortZuruecksetzen(email, code, neu) }
+            laden()
+            meldung = "Passwort geändert. Du bist angemeldet."
+        }
+    }
+
+    // ------------------------------------------------------------ Export
+
+    /** Excel-Datei mit Urlaubskonten, Urlauben und Krankmeldungen der Personen für ein Jahr. */
+    fun excelExport(leute: List<Profil>, j: Int, onDatei: (File) -> Unit) {
+        aktion {
+            val kopf = listOf(
+                "Name", "E-Mail", "Gruppe", "Anspruch", "Resturlaub Vorjahr", "Verfallen", "Genommen",
+                "Geplant", "Beantragt", "Verfügbar", "Krank (Arbeitstage)", "Krank im Urlaub gutgeschrieben"
+            )
+            val uebersicht = mutableListOf<List<Any?>>(kopf)
+            val eintraege = mutableListOf<List<Any?>>(
+                listOf("Name", "Art", "Von", "Bis", "Tage", "Status / Nachweis", "Notiz")
+            )
+            for (p in leute.sortedBy { it.anzeigeName.lowercase() }) {
+                val b = bilanz(p, j)
+                uebersicht += listOf(
+                    p.anzeigeName, p.email, gruppeVon(p)?.name ?: "", b.anspruch, b.uebertrag, b.verfallen,
+                    b.genommen, b.geplant, b.beantragt, b.verfuegbar, krankTage(p, j), b.krankGutgeschrieben
+                )
+                antraegeVon(p).filter { it.von.year == j || it.bis.year == j }.sortedBy { it.von }.forEach { a ->
+                    eintraege += listOf(
+                        p.anzeigeName, a.typ.anzeige, a.von.kurz(), a.bis.kurz(), tageFuer(a), a.status.anzeige, a.nachricht
+                    )
+                }
+                krankVon(p).filter { it.von.year == j || it.bis.year == j }.sortedBy { it.von }.forEach { k ->
+                    eintraege += listOf(
+                        p.anzeigeName, "Krank", k.von.kurz(), k.bis.kurz(),
+                        Urlaubsrechner.urlaubstage(k.von, k.bis, kontext(p)),
+                        when {
+                            k.fotoPfad.isNotBlank() -> "Nachweis (Foto)"
+                            k.nachweis -> "Nachweis liegt vor"
+                            else -> "Kein Nachweis"
+                        },
+                        k.notiz
+                    )
+                }
+            }
+            val ordner = File(getApplication<Application>().cacheDir, "export").apply { mkdirs() }
+            val datei = File(ordner, "Urlaub_und_Krank_$j.xlsx")
+            io {
+                Xlsx.schreiben(
+                    datei,
+                    listOf(Xlsx.Blatt("Übersicht $j", uebersicht), Xlsx.Blatt("Einträge $j", eintraege))
+                )
+            }
+            onDatei(datei)
+        }
+    }
+
+    /** Kalenderdatei (.ics) mit allen genehmigten Urlauben, inklusive Erinnerung am Vortag. */
+    fun kalenderExport(onDatei: (File) -> Unit) {
+        aktion {
+            val genehmigt = antraege.filter { it.status == AntragStatus.GENEHMIGT }
+            if (genehmigt.isEmpty()) throw ApiFehler("Noch kein genehmigter Urlaub vorhanden.")
+            val ordner = File(getApplication<Application>().cacheDir, "export").apply { mkdirs() }
+            val datei = File(ordner, "Mein_Urlaub.ics")
+            io { datei.writeText(Ics.erstellen(genehmigt)) }
+            onDatei(datei)
         }
     }
 
@@ -618,4 +771,5 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
 
