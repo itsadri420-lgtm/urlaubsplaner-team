@@ -1,0 +1,4 @@
+<resources>
+    <style name="Theme.Urlaubsplaner" parent="android:Theme.Material.NoActionBar" />
+</resources>
+
