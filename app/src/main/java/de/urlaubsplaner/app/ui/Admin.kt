@@ -22,8 +22,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,6 +41,7 @@ import de.urlaubsplaner.app.domain.Antrag
 import de.urlaubsplaner.app.domain.AntragStatus
 import de.urlaubsplaner.app.domain.Bundesland
 import de.urlaubsplaner.app.domain.Profil
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.ui.theme.Marke
 
 @Composable
@@ -49,14 +50,16 @@ fun AdminBereich(vm: AppVM, navi: Navi) {
     val chefIds = vm.chefs().map { it.id }.toSet()
     val offen = vm.verwalteteAntraege.filter { it.status == AntragStatus.BEANTRAGT && it.userId in chefIds }
     Column(Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = reiter, containerColor = Color.Transparent) {
-            listOf("Chefs", "Anträge" + if (offen.isNotEmpty()) " (${offen.size})" else "", "Sperren", "System")
+        ScrollableTabRow(selectedTabIndex = reiter, containerColor = Color.Transparent, edgePadding = 12.dp) {
+            listOf("Chefs", "Anträge" + if (offen.isNotEmpty()) " (${offen.size})" else "", "Plan", "Regeln", "Sperren", "System")
                 .forEachIndexed { i, t -> Tab(selected = reiter == i, onClick = { reiter = i }, text = { Text(t) }) }
         }
         when (reiter) {
             0 -> ChefListe(vm, navi)
             1 -> ChefAnfragen(vm, offen, navi)
-            2 -> SperrenVerwaltung(vm, null)
+            2 -> TeamPlan(vm, vm.personen.filter { it.istAktiv })
+            3 -> RegelnBereich(vm, null, vm.chefs().filter { it.istAktiv })
+            4 -> SperrenVerwaltung(vm, null)
             else -> SystemEinstellungen(vm)
         }
     }
@@ -123,8 +126,8 @@ private fun ChefAnfragen(vm: AppVM, offen: List<Antrag>, navi: Navi) {
                     zusatz = {
                         if (ap != null) {
                             val b = vm.bilanz(ap, a.von.year)
-                            Text("Konto ${a.von.year}: ${b.verfuegbar} frei", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
-                            vm.pruefen(ap, a.id, a.von, a.bis, a.typ).forEach { Warnung(it) }
+                            Text("Konto ${a.von.year}: ${b.verfuegbar.tage()} frei", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
+                            vm.pruefen(ap, a.id, a.von, a.bis, a.typ, a.ersterHalb, a.letzterHalb).forEach { Warnung(it) }
                         }
                     }
                 ) {

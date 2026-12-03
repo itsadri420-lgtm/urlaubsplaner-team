@@ -11,7 +11,15 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import de.urlaubsplaner.app.data.Api
 import de.urlaubsplaner.app.data.ApiFehler
+import de.urlaubsplaner.app.domain.Antrag
+import de.urlaubsplaner.app.domain.Bundesland
+import de.urlaubsplaner.app.domain.Krankmeldung
+import de.urlaubsplaner.app.domain.Profil
+import de.urlaubsplaner.app.domain.RechnerKontext
+import de.urlaubsplaner.app.domain.Regeln
+import de.urlaubsplaner.app.domain.Urlaubsrechner
 import de.urlaubsplaner.app.domain.alle
+import de.urlaubsplaner.app.domain.tage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -41,8 +49,14 @@ class PruefWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             return@withContext Result.success()
         }
         try {
-            val meldungen = neuigkeiten(api, uid, seit)
+            // Kommen Ereignisse schon per Push, hier nicht doppelt melden.
+            val meldungen = if (Push.aktiv(c)) mutableListOf<Pair<String, String>>() else neuigkeiten(api, uid, seit).toMutableList()
             prefs.edit().putString("seit", jetzt.toString()).apply()
+            val heute = LocalDate.now()
+            if (prefs.getString("erinnerung_tag", "") != heute.toString()) {
+                meldungen += erinnerungen(api, uid, heute, prefs)
+                prefs.edit().putString("erinnerung_tag", heute.toString()).apply()
+            }
             meldungen.forEach { (titel, text) -> Benachrichtigungen.zeigen(c, titel, text) }
             Result.success()
         } catch (e: ApiFehler) {
@@ -50,6 +64,61 @@ class PruefWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         } catch (e: Exception) {
             Result.retry()
         }
+    }
+
+    /** Einmal am Tag: Urlaub beginnt morgen, Resturlaub verfällt in 30 bzw. 7 Tagen. */
+    private fun erinnerungen(
+        api: Api,
+        uid: String,
+        heute: LocalDate,
+        prefs: android.content.SharedPreferences
+    ): List<Pair<String, String>> {
+        val m = mutableListOf<Pair<String, String>>()
+        val erledigt = (prefs.getStringSet("erinnert", emptySet()) ?: emptySet()).toMutableSet()
+        val f = DateTimeFormatter.ofPattern("dd.MM.")
+        val morgen = heute.plusDays(1)
+        api.liste("antraege?user_id=eq.$uid&status=eq.GENEHMIGT&von=eq.$morgen&select=id,von,bis").alle { it }.forEach { a ->
+            val key = "start_${a.getLong("id")}"
+            if (erledigt.add(key)) {
+                m += "Morgen geht's los 🌴" to "Dein Urlaub beginnt morgen (bis ${LocalDate.parse(a.getString("bis")).format(f)}). Gute Erholung!"
+            }
+        }
+        val pl = api.liste("profile?id=eq.$uid&select=*")
+        if (pl.length() > 0) {
+            val p = Profil.aus(pl.getJSONObject(0))
+            val e = api.liste("einstellungen?id=eq.1&select=*").alle { it }.firstOrNull()
+            var regeln = e?.let { Regeln.aus(it) } ?: Regeln()
+            val land = Bundesland.vonKuerzel(e?.optString("bundesland"))
+            val cid = p.chefId
+            if (cid != null) {
+                api.liste("chef_regeln?chef_id=eq.$cid&select=*").alle { Regeln.aus(it) }.firstOrNull()?.let { regeln = it }
+            }
+            val konto = Urlaubsrechner.Konto(
+                antraege = api.liste("antraege?user_id=eq.$uid&select=*").alle { Antrag.aus(it) },
+                k = RechnerKontext(land, p.arbeitsWochentage),
+                anspruch = p.jahresurlaub,
+                startUebertrag = p.uebertrag,
+                startJahr = p.uebertragJahr,
+                regeln = regeln,
+                krank = api.liste("krankmeldungen?user_id=eq.$uid&select=*").alle { Krankmeldung.aus(it) }
+            )
+            val b = Urlaubsrechner.bilanz(heute.year, konto, heute)
+            val vd = b.verfallDatum
+            if (b.drohtVerfall > 0 && vd != null) {
+                val rest = ChronoUnit.DAYS.between(heute, vd)
+                val stufe = when {
+                    rest in 0..7 -> 7
+                    rest in 8..30 -> 30
+                    else -> null
+                }
+                if (stufe != null && erledigt.add("verfall_${heute.year}_$stufe")) {
+                    m += "Resturlaub verfällt bald" to
+                        "${b.drohtVerfall.tage()} Tage Resturlaub verfallen am ${vd.format(f)}, wenn du sie nicht vorher nimmst."
+                }
+            }
+        }
+        prefs.edit().putStringSet("erinnert", erledigt).apply()
+        return m
     }
 
     private fun zeit(o: JSONObject, feld: String): Instant? =

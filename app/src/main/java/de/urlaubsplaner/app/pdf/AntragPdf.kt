@@ -60,7 +60,7 @@ object AntragPdf {
         c: Context,
         a: Antrag,
         p: Profil,
-        tage: Int,
+        tage: Double,
         mitBild: Boolean,
         team: String,
         stil: PdfStil = PdfStil.AUTO
@@ -202,7 +202,18 @@ object AntragPdf {
     private fun datumLang(d: LocalDate): String =
         d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.GERMAN) + ", " + d.format(DATUM)
 
-    private fun tageText(tage: Int) = if (tage == 1) "1 Arbeitstag" else "$tage Arbeitstage"
+    private fun tageText(tage: Double, a: Antrag): String {
+        val zahl = if (tage % 1.0 == 0.0) tage.toLong().toString() else String.format(Locale.GERMAN, "%.1f", tage)
+        val wort = if (tage == 1.0) "Arbeitstag" else "Arbeitstage"
+        val halb = when {
+            a.von == a.bis && a.hatHalbtag -> " (halber Tag)"
+            a.ersterHalb && a.letzterHalb -> " (1. und letzter Tag halb)"
+            a.ersterHalb -> " (1. Tag halb)"
+            a.letzterHalb -> " (letzter Tag halb)"
+            else -> ""
+        }
+        return "$zahl $wort$halb"
+    }
 
     private fun teamText(team: String, p: Profil) =
         listOf(team, p.abteilung).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "–" }
@@ -240,7 +251,7 @@ object AntragPdf {
 
     // ------------------------------------------------------------ Layout 1: Briefbogen (hell)
 
-    private fun zeichneBrief(cv: Canvas, a: Antrag, p: Profil, tage: Int, team: String, an: Analyse) {
+    private fun zeichneBrief(cv: Canvas, a: Antrag, p: Profil, tage: Double, team: String, an: Analyse) {
         val links = 56f
         val rechts = B - 56f
         val breite = rechts - links
@@ -273,7 +284,7 @@ object AntragPdf {
             "Team / Abteilung" to teamText(team, p),
             "Urlaubsbeginn" to datumLang(a.von),
             "Urlaubsende" to datumLang(a.bis),
-            "Urlaubstage" to tageText(tage),
+            "Urlaubstage" to tageText(tage, a),
             "Urlaubsart" to a.typ.anzeige,
             "Antragsdatum" to a.erstellt.format(DATUM)
         )
@@ -350,7 +361,7 @@ object AntragPdf {
 
     // ------------------------------------------------------------ Layout 2: Foto (Spalte links)
 
-    private fun zeichneSpalte(cv: Canvas, a: Antrag, p: Profil, tage: Int, team: String) {
+    private fun zeichneSpalte(cv: Canvas, a: Antrag, p: Profil, tage: Double, team: String) {
         val links = 28f
         val rechts = 298f
         val innen = links + 20f
@@ -375,7 +386,7 @@ object AntragPdf {
             "Team / Abteilung" to teamText(team, p),
             "Urlaubsbeginn" to datumLang(a.von),
             "Urlaubsende" to datumLang(a.bis),
-            "Urlaubstage" to tageText(tage),
+            "Urlaubstage" to tageText(tage, a),
             "Urlaubsart" to a.typ.anzeige,
             "Antragsdatum" to a.erstellt.format(DATUM)
         )
