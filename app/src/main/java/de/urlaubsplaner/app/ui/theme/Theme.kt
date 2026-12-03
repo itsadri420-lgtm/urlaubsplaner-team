@@ -74,3 +74,4 @@ fun UrlaubsplanerTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = Farben, typography = Schrift, content = content)
 }
 
+

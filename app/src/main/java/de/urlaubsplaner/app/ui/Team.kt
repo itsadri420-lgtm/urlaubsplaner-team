@@ -44,6 +44,7 @@ import de.urlaubsplaner.app.domain.Gruppe
 import de.urlaubsplaner.app.domain.Krankmeldung
 import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.Urlaubsrechner
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.ui.theme.Marke
 import java.time.LocalDate
 
@@ -102,13 +103,15 @@ fun TeamChefBereich(vm: AppVM, chefId: String, navi: Navi, modifier: Modifier = 
     val offen = vm.verwalteteAntraege.filter { a -> a.status == AntragStatus.BEANTRAGT && leute.any { it.id == a.userId } }
     Column(modifier.fillMaxSize()) {
         ScrollableTabRow(selectedTabIndex = reiter, containerColor = Color.Transparent, edgePadding = 12.dp) {
-            listOf("Gruppen", "Anfragen" + if (offen.isNotEmpty()) " (${offen.size})" else "", "Krank", "Sperren")
+            listOf("Gruppen", "Anfragen" + if (offen.isNotEmpty()) " (${offen.size})" else "", "Plan", "Krank", "Regeln", "Sperren")
                 .forEachIndexed { i, t -> Tab(selected = reiter == i, onClick = { reiter = i }, text = { Text(t) }) }
         }
         when (reiter) {
             0 -> GruppenListe(vm, chefId, navi)
             1 -> AnfragenListe(vm, offen, navi)
-            2 -> KrankListe(vm, leute, navi)
+            2 -> TeamPlan(vm, leute.filter { it.istAktiv })
+            3 -> KrankListe(vm, leute, navi)
+            4 -> RegelnBereich(vm, chefId, leute.filter { it.istAktiv })
             else -> SperrenVerwaltung(vm, chefId)
         }
     }
@@ -183,10 +186,10 @@ private fun AnfragenListe(vm: AppVM, offen: List<Antrag>, navi: Navi) {
                         if (ap != null) {
                             val b = vm.bilanz(ap, a.von.year)
                             Text(
-                                "Konto ${a.von.year}: ${b.verfuegbar} frei · ${b.beantragt} beantragt",
+                                "Konto ${a.von.year}: ${b.verfuegbar.tage()} frei · ${b.beantragt.tage()} beantragt",
                                 style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
                             )
-                            vm.pruefen(ap, a.id, a.von, a.bis, a.typ).forEach { Warnung(it) }
+                            vm.pruefen(ap, a.id, a.von, a.bis, a.typ, a.ersterHalb, a.letzterHalb).forEach { Warnung(it) }
                         }
                     }
                 ) {
@@ -353,5 +356,4 @@ fun SperrenVerwaltung(vm: AppVM, chefId: String?) {
     if (dialog == 1) DatumDialog(sVon, { sVon = it; if (sBis == null) sBis = it; dialog = 0 }, { dialog = 0 })
     if (dialog == 2) DatumDialog(sBis ?: sVon, { sBis = it; dialog = 0 }, { dialog = 0 })
 }
-
 

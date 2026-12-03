@@ -133,6 +133,7 @@ private fun LoginScreen(vm: AppVM) {
     var code by rememberSaveable { mutableStateOf("") }
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
+    var vergessen by remember { mutableStateOf(false) }
     val istAdminMail = email.trim().equals(Config.ADMIN_EMAIL, ignoreCase = true)
 
     Formular {
@@ -209,15 +210,81 @@ private fun LoginScreen(vm: AppVM) {
             }
         }
         Erscheinen(3) {
-            Text(
-                if (registrieren) "Mitarbeiter bekommen den Team-Code von ihrem Chef. Chefs bekommen ihren Code vom Admin."
-                else "Du bleibst angemeldet, bis du dich abmeldest. Passwort vergessen? Melde dich beim Admin.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Marke.TextLeise,
-                textAlign = TextAlign.Center
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!registrieren) TextButton(onClick = { vergessen = true }) { Text("Passwort vergessen?") }
+                Text(
+                    if (registrieren) "Mitarbeiter bekommen den Team-Code von ihrem Chef. Chefs bekommen ihren Code vom Admin."
+                    else "Du bleibst angemeldet, bis du dich abmeldest.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Marke.TextLeise,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
+    if (vergessen) PasswortDialog(vm, email, onClose = { vergessen = false })
+}
+
+/** Passwort zurücksetzen: Code per E-Mail anfordern, dann Code + neues Passwort eingeben. */
+@Composable
+private fun PasswortDialog(vm: AppVM, vorschlag: String, onClose: () -> Unit) {
+    var email by remember { mutableStateOf(vorschlag) }
+    var gesendet by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var neu by remember { mutableStateOf("") }
+    var neu2 by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Passwort vergessen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    email, { email = it.trim() }, label = { Text("E-Mail-Adresse") }, singleLine = true,
+                    enabled = !gesendet,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                )
+                if (!gesendet) {
+                    Text("Du bekommst eine E-Mail mit einem Code.", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
+                } else {
+                    OutlinedTextField(
+                        code, { code = it.filter(Char::isDigit).take(10) }, label = { Text("Code aus der E-Mail") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                    )
+                    OutlinedTextField(
+                        neu, { neu = it }, label = { Text("Neues Passwort") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                    OutlinedTextField(
+                        neu2, { neu2 = it }, label = { Text("Neues Passwort wiederholen") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (!gesendet) {
+                Button(
+                    enabled = email.contains("@") && !vm.laedt,
+                    onClick = { vm.passwortVergessen(email) { gesendet = true } }
+                ) { Text("Code senden") }
+            } else {
+                Button(
+                    enabled = code.length >= 6 && !vm.laedt,
+                    onClick = {
+                        when {
+                            neu.length < 8 -> vm.meldung = "Das Passwort muss mindestens 8 Zeichen haben."
+                            neu != neu2 -> vm.meldung = "Die Passwörter stimmen nicht überein."
+                            else -> {
+                                vm.passwortZuruecksetzen(email, code, neu)
+                                onClose()
+                            }
+                        }
+                    }
+                ) { Text("Passwort ändern") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Abbrechen") } }
+    )
 }
 
 @Composable
