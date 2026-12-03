@@ -70,6 +70,7 @@ import de.urlaubsplaner.app.domain.AntragStatus
 import de.urlaubsplaner.app.domain.Krankmeldung
 import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.Urlaubsrechner
+import de.urlaubsplaner.app.domain.tage
 import de.urlaubsplaner.app.ui.theme.Marke
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -140,13 +141,16 @@ fun PersonScreen(vm: AppVM, id: String, navi: Navi) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
                             UrlaubsRing(b.verfuegbar, b.gesamt, Modifier.size(96.dp), 9.dp)
-                            AnimierteZahl(b.verfuegbar, MaterialTheme.typography.headlineMedium)
+                            AnimierteTage(b.verfuegbar, MaterialTheme.typography.headlineMedium)
                         }
                         Column(Modifier.padding(start = 14.dp)) {
                             Text("${p.jahresurlaub} Tage Anspruch")
-                            if (b.uebertrag > 0) Text("+ ${b.uebertrag} Resturlaub", color = Marke.TextLeise)
-                            Text("${b.genommen} genommen · ${b.geplant} geplant", color = Marke.TextLeise)
-                            Text("${b.beantragt} beantragt", color = Marke.Gelb)
+                            if (b.uebertrag > 0) Text("+ ${b.uebertrag.tage()} Resturlaub", color = Marke.TextLeise)
+                            if (b.verfallen > 0) Text("− ${b.verfallen.tage()} verfallen", color = Marke.Orange)
+                            if (b.drohtVerfall > 0) Text("${b.drohtVerfall.tage()} verfallen am ${b.verfallDatum?.kurz()}", color = Marke.Orange)
+                            Text("${b.genommen.tage()} genommen · ${b.geplant.tage()} geplant", color = Marke.TextLeise)
+                            Text("${b.beantragt.tage()} beantragt", color = Marke.Gelb)
+                            if (b.krankGutgeschrieben > 0) Text("+${b.krankGutgeschrieben.tage()} gutgeschrieben (krank im Urlaub)", color = Marke.Gruen)
                             Text("${vm.krankTage(p, jahr)} Krankheitstage", color = Marke.Rot)
                         }
                     }

@@ -1,5 +1,11 @@
 package de.urlaubsplaner.app.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
+import de.urlaubsplaner.app.domain.tage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,10 +55,35 @@ import java.util.Locale
 private val FARBE_FEIERTAG = Color(0xFFDC2626)
 private val FARBE_KOLLEGEN = Marke.Lila
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Kalender(vm: AppVM) {
-    val p = vm.profil ?: return
+    var jahrAnsicht by rememberSaveable { mutableStateOf(false) }
     var monat by remember { mutableStateOf(YearMonth.now()) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(selected = !jahrAnsicht, onClick = { jahrAnsicht = false }, label = { Text("Monat") })
+            FilterChip(selected = jahrAnsicht, onClick = { jahrAnsicht = true }, label = { Text("Jahr") })
+        }
+        Crossfade(targetState = jahrAnsicht, label = "kalenderansicht") { jahr ->
+            if (jahr) {
+                JahresAnsicht(vm, monat.year, onJahr = { monat = YearMonth.of(it, 1) }) {
+                    monat = it
+                    jahrAnsicht = false
+                }
+            } else {
+                MonatsAnsicht(vm, monat) { monat = it }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonatsAnsicht(vm: AppVM, monat: YearMonth, onWechsel: (YearMonth) -> Unit) {
+    val p = vm.profil ?: return
     var gewaehlt by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
     val land = vm.einstellungen.bundesland
     val k = vm.kontext(p)
@@ -64,16 +95,16 @@ fun Kalender(vm: AppVM) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { monat = monat.minusMonths(1) }) { Icon(Icons.Default.KeyboardArrowLeft, "Vormonat") }
+                IconButton(onClick = { onWechsel(monat.minusMonths(1)) }) { Icon(Icons.Default.KeyboardArrowLeft, "Vormonat") }
                 Text(
                     monat.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.GERMAN) + " " + monat.year,
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = { monat = monat.plusMonths(1) }) { Icon(Icons.Default.KeyboardArrowRight, "Nächster Monat") }
+                IconButton(onClick = { onWechsel(monat.plusMonths(1)) }) { Icon(Icons.Default.KeyboardArrowRight, "Nächster Monat") }
                 TextButton(onClick = {
-                    monat = YearMonth.now()
+                    onWechsel(YearMonth.now())
                     gewaehlt = heute
                 }) { Text("Heute") }
             }
@@ -237,6 +268,93 @@ private fun LegendenPunkt(farbe: Color, text: String) {
                 .background(farbe)
         )
         Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+
+/** Jahresübersicht: 12 kleine Monate, eigene Urlaube und Krankheitstage farbig, Feiertage rot. */
+@Composable
+private fun JahresAnsicht(vm: AppVM, jahr: Int, onJahr: (Int) -> Unit, onMonat: (YearMonth) -> Unit) {
+    val p = vm.profil ?: return
+    val land = vm.einstellungen.bundesland
+    val k = vm.kontext(p)
+    val eigene = vm.antraege.filter { it.status == AntragStatus.GENEHMIGT || it.status == AntragStatus.BEANTRAGT }
+    val andere = vm.abwesenheiten.filter { it.userId != p.id }
+    val krank = vm.meineKrank
+    val b = vm.bilanz(p, jahr)
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onJahr(jahr - 1) }) { Icon(Icons.Default.KeyboardArrowLeft, "Vorjahr") }
+                Text("$jahr", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                IconButton(onClick = { onJahr(jahr + 1) }) { Icon(Icons.Default.KeyboardArrowRight, "Folgejahr") }
+            }
+            Text(
+                "${b.genommen.tage()} genommen · ${b.geplant.tage()} geplant · ${b.beantragt.tage()} beantragt · ${b.verfuegbar.tage()} frei",
+                style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
+            )
+        }
+        for (reihe in 0 until 4) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (spalte in 0 until 3) {
+                        val m = YearMonth.of(jahr, reihe * 3 + spalte + 1)
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Marke.Flaeche.copy(alpha = 0.7f))
+                                .clickable { onMonat(m) }
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                m.month.getDisplayName(TextStyle.SHORT_STANDALONE, Locale.GERMAN),
+                                style = MaterialTheme.typography.labelMedium, color = Marke.Gelb
+                            )
+                            val versatz = m.atDay(1).dayOfWeek.value - 1
+                            val anzahl = m.lengthOfMonth()
+                            for (w in 0 until (versatz + anzahl + 6) / 7) {
+                                Row {
+                                    for (t in 0 until 7) {
+                                        val idx = w * 7 + t - versatz
+                                        val zelle = Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .padding(0.5.dp)
+                                        if (idx < 0 || idx >= anzahl) {
+                                            Spacer(zelle)
+                                        } else {
+                                            val d = m.atDay(idx + 1)
+                                            val st = eigene.filter { !d.isBefore(it.von) && !d.isAfter(it.bis) }.map { it.status }
+                                            val farbe = when {
+                                                AntragStatus.GENEHMIGT in st -> Color(AntragStatus.GENEHMIGT.farbe)
+                                                AntragStatus.BEANTRAGT in st -> Color(AntragStatus.BEANTRAGT.farbe)
+                                                krank.any { !d.isBefore(it.von) && !d.isAfter(it.bis) } -> Marke.Rot
+                                                Feiertage.istFeiertag(d, land) -> FARBE_FEIERTAG.copy(alpha = 0.45f)
+                                                andere.any { !d.isBefore(it.von) && !d.isAfter(it.bis) } -> FARBE_KOLLEGEN.copy(alpha = 0.45f)
+                                                !Urlaubsrechner.istArbeitstag(d, k) -> Color.White.copy(alpha = 0.04f)
+                                                else -> Color.White.copy(alpha = 0.12f)
+                                            }
+                                            Box(zelle.clip(RoundedCornerShape(2.dp)).background(farbe))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LegendenPunkt(Color(AntragStatus.GENEHMIGT.farbe), "Urlaub genehmigt")
+                LegendenPunkt(Color(AntragStatus.BEANTRAGT.farbe), "Urlaub beantragt")
+                LegendenPunkt(Marke.Rot, "Krank")
+                LegendenPunkt(FARBE_FEIERTAG.copy(alpha = 0.45f), "Feiertag")
+                LegendenPunkt(FARBE_KOLLEGEN.copy(alpha = 0.45f), "Kollegen im Urlaub")
+                Text("Tippe auf einen Monat für Details.", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
+            }
+        }
     }
 }
 
