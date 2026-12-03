@@ -5,6 +5,7 @@ import de.urlaubsplaner.app.Config
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,7 +15,7 @@ import java.util.concurrent.TimeUnit
 class ApiFehler(nachricht: String, val code: Int = 0) : Exception(nachricht)
 
 /**
- * Verbindung zu Supabase: Anmeldung (Auth) und Datenbank (REST).
+ * Verbindung zu Supabase: Anmeldung (Auth), Datenbank (REST) und Fotos (Storage).
  * Alle Methoden blockieren und müssen im Hintergrund (Dispatchers.IO) aufgerufen werden.
  */
 class Api(context: Context) {
@@ -22,26 +23,18 @@ class Api(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("sitzung", Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .build()
     private val jsonTyp = "application/json; charset=utf-8".toMediaType()
 
-    private val url: String
-        get() = Config.SUPABASE_URL.ifBlank { prefs.getString("url", "") ?: "" }.trim().trimEnd('/')
-    private val key: String
-        get() = Config.SUPABASE_ANON_KEY.ifBlank { prefs.getString("key", "") ?: "" }.trim()
+    private val url: String get() = Config.SUPABASE_URL.trim().trimEnd('/')
+    private val key: String get() = Config.SUPABASE_ANON_KEY.trim()
 
     private var accessToken: String? = prefs.getString("access", null)
     private var refreshToken: String? = prefs.getString("refresh", null)
     var userId: String? = prefs.getString("uid", null)
         private set
-
-    fun istKonfiguriert(): Boolean = url.startsWith("https://") && key.isNotEmpty()
-    fun istFestEingetragen(): Boolean = Config.SUPABASE_URL.isNotBlank() && Config.SUPABASE_ANON_KEY.isNotBlank()
-
-    fun konfigurieren(u: String, k: String) {
-        prefs.edit().putString("url", u.trim()).putString("key", k.trim()).apply()
-    }
 
     fun hatSitzung(): Boolean = refreshToken != null && userId != null
 
@@ -63,12 +56,12 @@ class Api(context: Context) {
         prefs.edit().remove("access").remove("refresh").remove("uid").apply()
     }
 
-    /** Liefert true, wenn direkt eine Sitzung besteht (E-Mail-Bestätigung in Supabase ausgeschaltet). */
-    fun registrieren(email: String, passwort: String, name: String): Boolean {
+    /** Registrierung mit Chef- oder Gruppen-Code. Liefert true, wenn direkt eine Sitzung besteht. */
+    fun registrieren(email: String, passwort: String, name: String, code: String): Boolean {
         val body = JSONObject()
             .put("email", email.trim())
             .put("password", passwort)
-            .put("data", JSONObject().put("name", name.trim()))
+            .put("data", JSONObject().put("name", name.trim()).put("code", code.trim()))
         val r = auth("signup", body)
         return if (r.has("access_token")) {
             speichereSitzung(r)
@@ -116,17 +109,19 @@ class Api(context: Context) {
         return if (text.isBlank()) JSONObject() else JSONObject(text)
     }
 
-    private fun ausfuehren(req: Request): String {
+    private fun rohAusfuehren(req: Request): ByteArray {
         try {
             client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw ApiFehler(fehlertext(text, resp.code), resp.code)
-                return text
+                val daten = resp.body?.bytes() ?: ByteArray(0)
+                if (!resp.isSuccessful) throw ApiFehler(fehlertext(String(daten, Charsets.UTF_8), resp.code), resp.code)
+                return daten
             }
         } catch (e: IOException) {
             throw ApiFehler("Keine Verbindung zum Server. Bitte Internet prüfen.")
         }
     }
+
+    private fun ausfuehren(req: Request): String = String(rohAusfuehren(req), Charsets.UTF_8)
 
     private fun fehlertext(text: String, code: Int): String {
         val roh = try {
@@ -140,36 +135,43 @@ class Api(context: Context) {
         return when {
             roh.contains("Invalid login credentials", true) -> "E-Mail oder Passwort falsch."
             roh.contains("already registered", true) -> "Diese E-Mail ist schon registriert. Bitte anmelden."
+            roh.contains("Database error saving new user", true) || roh.contains("UNGUELTIGER_CODE") ->
+                "Der Code ist ungültig. Bitte prüfe den Chef- oder Team-Code."
             roh.contains("Password should be", true) -> "Das Passwort ist zu kurz."
             roh.contains("Email not confirmed", true) -> "Die E-Mail-Adresse ist noch nicht bestätigt."
             roh.contains("row-level security", true) -> "Keine Berechtigung für diese Aktion."
-            roh.contains("Invalid API key", true) -> "Der Server-Schlüssel (anon key) ist falsch."
+            roh.contains("Invalid API key", true) -> "Der Server-Schlüssel ist falsch."
+            roh.contains("rate limit", true) -> "Zu viele Versuche. Bitte kurz warten."
             roh.isBlank() -> "Serverfehler ($code)"
             else -> roh
         }
     }
 
+    /** Führt eine Anfrage mit Anmeldung aus und erneuert die Sitzung einmal, falls sie abgelaufen ist. */
+    private fun mitSitzung(bau: (String?) -> Request): ByteArray {
+        return try {
+            rohAusfuehren(bau(accessToken))
+        } catch (e: ApiFehler) {
+            if ((e.code == 401 || e.code == 403 && e.message?.contains("jwt", true) == true) && refreshToken != null) {
+                erneuern()
+                rohAusfuehren(bau(accessToken))
+            } else {
+                throw e
+            }
+        }
+    }
+
     private fun rest(methode: String, pfad: String, body: String?): String {
-        fun bau(): Request {
+        val daten = mitSitzung { token ->
             val b = Request.Builder()
                 .url("$url/rest/v1/$pfad")
                 .header("apikey", key)
                 .header("Prefer", "return=representation")
                 .method(methode, body?.toRequestBody(jsonTyp))
-            val t = accessToken
-            if (t != null) b.header("Authorization", "Bearer $t")
-            return b.build()
+            if (token != null) b.header("Authorization", "Bearer $token")
+            b.build()
         }
-        return try {
-            ausfuehren(bau())
-        } catch (e: ApiFehler) {
-            if (e.code == 401 && refreshToken != null) {
-                erneuern()
-                ausfuehren(bau())
-            } else {
-                throw e
-            }
-        }
+        return String(daten, Charsets.UTF_8)
     }
 
     fun liste(pfad: String): JSONArray = JSONArray(rest("GET", pfad, null).ifBlank { "[]" })
@@ -183,6 +185,26 @@ class Api(context: Context) {
     fun loeschen(pfad: String): JSONArray = JSONArray(rest("DELETE", pfad, null).ifBlank { "[]" })
 
     fun rpc(name: String, args: JSONObject): String = rest("POST", "rpc/$name", args.toString()).trim()
-}
 
+    // ------------------------------------------------------------ Fotos (privater Speicher "nachweise")
+
+    private fun speicher(methode: String, teil: String, body: RequestBody?): ByteArray = mitSitzung { token ->
+        val b = Request.Builder()
+            .url("$url/storage/v1/$teil")
+            .header("apikey", key)
+            .method(methode, body)
+        if (token != null) b.header("Authorization", "Bearer $token")
+        b.build()
+    }
+
+    fun fotoHochladen(pfad: String, daten: ByteArray) {
+        speicher("POST", "object/nachweise/$pfad", daten.toRequestBody("image/jpeg".toMediaType()))
+    }
+
+    fun fotoLaden(pfad: String): ByteArray = speicher("GET", "object/authenticated/nachweise/$pfad", null)
+
+    fun fotoLoeschen(pfad: String) {
+        speicher("DELETE", "object/nachweise/$pfad", null)
+    }
+}
 

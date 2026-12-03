@@ -45,12 +45,12 @@ object AntragPdf {
         hintergrundDatei(c).delete()
     }
 
-    fun erstellen(c: Context, a: Antrag, p: Profil, tage: Int, mitBild: Boolean): File {
+    fun erstellen(c: Context, a: Antrag, p: Profil, tage: Int, mitBild: Boolean, team: String): File {
         val doc = PdfDocument()
         val seite = doc.startPage(PdfDocument.PageInfo.Builder(B, H, 1).create())
         val cv = seite.canvas
         zeichneHintergrund(c, cv, mitBild)
-        zeichneSpalte(cv, a, p, tage)
+        zeichneSpalte(cv, a, p, tage, team)
         doc.finishPage(seite)
         val ordner = File(c.cacheDir, "pdf").apply { mkdirs() }
         val sauber = p.anzeigeName.replace(Regex("[^A-Za-z0-9ÄÖÜäöüß]+"), "_").trim('_')
@@ -143,7 +143,7 @@ object AntragPdf {
         cv.drawRect(x, y, x + 10f, y + 10f, p)
     }
 
-    private fun zeichneSpalte(cv: Canvas, a: Antrag, p: Profil, tage: Int) {
+    private fun zeichneSpalte(cv: Canvas, a: Antrag, p: Profil, tage: Int, team: String) {
         val links = 28f
         val rechts = 298f
         val innen = links + 20f
@@ -169,7 +169,7 @@ object AntragPdf {
 
         val zeilen = listOf(
             "Mitarbeiter" to p.anzeigeName,
-            "Abteilung" to p.abteilung.ifBlank { "–" },
+            "Team / Abteilung" to listOf(team, p.abteilung).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "–" },
             "Urlaubsbeginn" to datumLang(a.von),
             "Urlaubsende" to datumLang(a.bis),
             "Urlaubstage" to "$tage Arbeitstage",
@@ -237,4 +237,5 @@ object AntragPdf {
         )
     }
 }
+
 

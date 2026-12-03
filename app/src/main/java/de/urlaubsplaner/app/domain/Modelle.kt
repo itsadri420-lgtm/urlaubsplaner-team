@@ -10,6 +10,10 @@ fun <T> JSONArray.alle(f: (JSONObject) -> T): List<T> = (0 until length()).map {
 
 private fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name, "")
 
+private fun JSONObject.textOderNull(name: String): String? = if (isNull(name) || !has(name)) null else optString(name)
+
+private fun JSONObject.zahlOderNull(name: String): Long? = if (isNull(name) || !has(name)) null else optLong(name)
+
 private fun JSONObject.datum(name: String): LocalDate? =
     if (isNull(name)) null else runCatching { LocalDate.parse(optString(name).take(10)) }.getOrNull()
 
@@ -46,9 +50,19 @@ data class Profil(
     val jahresurlaub: Int,
     val uebertrag: Int,
     val uebertragJahr: Int,
-    val arbeitstage: Set<Int>
+    val arbeitstage: Set<Int>,
+    val chefId: String?,
+    val gruppeId: Long?
 ) {
     val istAdmin: Boolean get() = rolle == "admin" && status == "aktiv"
+    val istChef: Boolean get() = rolle == "chef" && status == "aktiv"
+    val istAktiv: Boolean get() = status == "aktiv"
+    val rollenName: String
+        get() = when (rolle) {
+            "admin" -> "Admin"
+            "chef" -> "Chef"
+            else -> "Mitarbeiter"
+        }
     val anzeigeName: String get() = name.ifBlank { email }
     val arbeitsWochentage: Set<DayOfWeek>
         get() = arbeitstage.filter { it in 1..7 }.map { DayOfWeek.of(it) }.toSet()
@@ -67,7 +81,9 @@ data class Profil(
             uebertrag = o.optInt("uebertrag", 0),
             uebertragJahr = o.optInt("uebertrag_jahr", LocalDate.now().year),
             arbeitstage = o.text("arbeitstage").ifBlank { "1,2,3,4,5" }
-                .split(",").mapNotNull { it.trim().toIntOrNull() }.toSet()
+                .split(",").mapNotNull { it.trim().toIntOrNull() }.toSet(),
+            chefId = o.textOderNull("chef_id"),
+            gruppeId = o.zahlOderNull("gruppe_id")
         )
     }
 }
@@ -110,7 +126,8 @@ data class Abwesenheit(
     val abteilung: String,
     val von: LocalDate,
     val bis: LocalDate,
-    val status: AntragStatus
+    val status: AntragStatus,
+    val gruppeId: Long?
 ) {
     companion object {
         fun aus(o: JSONObject) = Abwesenheit(
@@ -120,18 +137,78 @@ data class Abwesenheit(
             abteilung = o.text("abteilung"),
             von = LocalDate.parse(o.getString("von")),
             bis = LocalDate.parse(o.getString("bis")),
-            status = AntragStatus.von(o.text("status"))
+            status = AntragStatus.von(o.text("status")),
+            gruppeId = o.zahlOderNull("gruppe_id")
         )
     }
 }
 
-data class Sperre(val id: Long, val von: LocalDate, val bis: LocalDate, val bezeichnung: String) {
+/** Eine Gruppe (Team) eines Chefs. Der Code ist nur für Chef und Admin sichtbar. */
+data class Gruppe(
+    val id: Long,
+    val chefId: String,
+    val name: String,
+    val beschreibung: String,
+    val farbe: String,
+    val emoji: String,
+    val maxAbwesend: Int,
+    val code: String
+) {
+    /** Code zum Anzeigen, z. B. "K7M2-9QXA". */
+    val codeAnzeige: String get() = if (code.length == 8) code.substring(0, 4) + "-" + code.substring(4) else code
+
+    companion object {
+        fun aus(o: JSONObject) = Gruppe(
+            id = o.getLong("id"),
+            chefId = o.text("chef_id"),
+            name = o.text("name"),
+            beschreibung = o.text("beschreibung"),
+            farbe = o.text("farbe").ifBlank { "#2F6BFF" },
+            emoji = o.text("emoji").ifBlank { "🛒" },
+            maxAbwesend = o.optInt("max_abwesend", 2),
+            code = o.text("code")
+        )
+    }
+}
+
+data class TeamMitglied(val id: String, val name: String, val rolle: String) {
+    companion object {
+        fun aus(o: JSONObject) = TeamMitglied(o.getString("id"), o.text("name"), o.text("rolle"))
+    }
+}
+
+data class Krankmeldung(
+    val id: Long,
+    val userId: String,
+    val von: LocalDate,
+    val bis: LocalDate,
+    val notiz: String,
+    val nachweis: Boolean,
+    val fotoPfad: String
+) {
+    val hatNachweis: Boolean get() = nachweis || fotoPfad.isNotBlank()
+
+    companion object {
+        fun aus(o: JSONObject) = Krankmeldung(
+            id = o.getLong("id"),
+            userId = o.getString("user_id"),
+            von = LocalDate.parse(o.getString("von")),
+            bis = LocalDate.parse(o.getString("bis")),
+            notiz = o.text("notiz"),
+            nachweis = o.optBoolean("nachweis", false),
+            fotoPfad = o.text("foto_pfad")
+        )
+    }
+}
+
+data class Sperre(val id: Long, val von: LocalDate, val bis: LocalDate, val bezeichnung: String, val chefId: String?) {
     companion object {
         fun aus(o: JSONObject) = Sperre(
             id = o.getLong("id"),
             von = LocalDate.parse(o.getString("von")),
             bis = LocalDate.parse(o.getString("bis")),
-            bezeichnung = o.text("bezeichnung")
+            bezeichnung = o.text("bezeichnung"),
+            chefId = o.textOderNull("chef_id")
         )
     }
 }

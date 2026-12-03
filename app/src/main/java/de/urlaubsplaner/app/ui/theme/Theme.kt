@@ -1,43 +1,76 @@
 package de.urlaubsplaner.app.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
-private val HellFarben = lightColorScheme(
-    primary = Color(0xFF2563EB),
+/** Markenfarben: tiefes Blau, kräftiges Gelb, kühle Akzente. */
+object Marke {
+    val Navy = Color(0xFF060C22)
+    val Navy2 = Color(0xFF0B1638)
+    val Flaeche = Color(0xFF111D45)
+    val FlaecheHoch = Color(0xFF18275A)
+    val Blau = Color(0xFF2F6BFF)
+    val BlauHell = Color(0xFF7EA4FF)
+    val Gelb = Color(0xFFFFD200)
+    val Cyan = Color(0xFF22D3EE)
+    val Gruen = Color(0xFF22C55E)
+    val Rot = Color(0xFFFF5A5F)
+    val Lila = Color(0xFF8B5CF6)
+    val Orange = Color(0xFFF97316)
+    val Text = Color(0xFFE8EEFF)
+    val TextLeise = Color(0xFFA3B1D6)
+}
+
+private val Farben = darkColorScheme(
+    primary = Marke.Blau,
     onPrimary = Color.White,
-    secondary = Color(0xFFF59E0B),
-    tertiary = Color(0xFF10B981)
+    primaryContainer = Color(0xFF173A8A),
+    onPrimaryContainer = Color.White,
+    secondary = Marke.Gelb,
+    onSecondary = Color(0xFF1A1500),
+    secondaryContainer = Color(0xFF2E2A10),
+    onSecondaryContainer = Color(0xFFFFF0A0),
+    tertiary = Marke.Cyan,
+    onTertiary = Color(0xFF00242B),
+    background = Marke.Navy,
+    onBackground = Marke.Text,
+    surface = Marke.Navy2,
+    onSurface = Marke.Text,
+    surfaceVariant = Marke.FlaecheHoch,
+    onSurfaceVariant = Marke.TextLeise,
+    surfaceContainer = Marke.Flaeche,
+    surfaceContainerHigh = Marke.FlaecheHoch,
+    surfaceContainerHighest = Color(0xFF1F3170),
+    outline = Color(0xFF2E4180),
+    outlineVariant = Color(0xFF223366),
+    error = Marke.Rot,
+    onError = Color.White,
+    errorContainer = Color(0xFF4A1520),
+    onErrorContainer = Color(0xFFFFD7D9)
 )
 
-private val DunkelFarben = darkColorScheme(
-    primary = Color(0xFF8AB4FF),
-    onPrimary = Color(0xFF0B2A66),
-    secondary = Color(0xFFFFC857),
-    tertiary = Color(0xFF6EE7B7)
+private val basis = Typography()
+
+private val Schrift = basis.copy(
+    displayMedium = basis.displayMedium.copy(fontWeight = FontWeight.Black, letterSpacing = (-1).sp),
+    displaySmall = basis.displaySmall.copy(fontWeight = FontWeight.Black),
+    headlineLarge = basis.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+    headlineMedium = basis.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+    headlineSmall = basis.headlineSmall.copy(fontWeight = FontWeight.Bold),
+    titleLarge = basis.titleLarge.copy(fontWeight = FontWeight.Bold),
+    titleMedium = basis.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
 )
 
-/** Material-3-Design, Hell/Dunkel folgt dem System, ab Android 12 mit dynamischen Farben. */
+/** Dunkles, futuristisches Design in Blau und Gelb. */
 @Composable
-fun UrlaubsplanerTheme(
-    dunkel: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit
-) {
-    val context = LocalContext.current
-    val farben = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dunkel) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dunkel -> DunkelFarben
-        else -> HellFarben
-    }
-    MaterialTheme(colorScheme = farben, content = content)
+fun UrlaubsplanerTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = Farben, typography = Schrift, content = content)
 }
 
