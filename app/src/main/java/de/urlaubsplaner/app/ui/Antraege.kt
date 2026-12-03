@@ -57,6 +57,7 @@ import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.Urlaubsrechner
 import de.urlaubsplaner.app.domain.UrlaubsTyp
 import de.urlaubsplaner.app.pdf.AntragPdf
+import de.urlaubsplaner.app.pdf.PdfStil
 import de.urlaubsplaner.app.ui.theme.Marke
 import java.io.File
 
@@ -383,6 +384,7 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
     var hatBild by remember { mutableStateOf(AntragPdf.hintergrundDatei(c).exists()) }
     var mitBild by remember { mutableStateOf(true) }
     var datei by remember { mutableStateOf<File?>(null) }
+    var stil by remember { mutableStateOf(PdfStil.AUTO) }
     val waehler = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             try {
@@ -418,6 +420,12 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
                         Checkbox(checked = mitBild, onCheckedChange = { mitBild = it; datei = null })
                         Text("Bild verwenden")
                     }
+                    if (mitBild) {
+                        Auswahl("Layout", stil, PdfStil.values().toList(), { it.anzeige }) {
+                            stil = it
+                            datei = null
+                        }
+                    }
                 }
                 val f = datei
                 if (f != null) {
@@ -432,7 +440,7 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
         confirmButton = {
             Button(onClick = {
                 try {
-                    datei = AntragPdf.erstellen(c, a, antragsteller, vm.tageFuer(a), hatBild && mitBild, team)
+                    datei = AntragPdf.erstellen(c, a, antragsteller, vm.tageFuer(a), hatBild && mitBild, team, stil)
                 } catch (e: Exception) {
                     vm.meldung = "PDF konnte nicht erstellt werden: ${e.message}"
                 }
@@ -441,4 +449,5 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
         dismissButton = { TextButton(onClick = onClose) { Text("Schließen") } }
     )
 }
+
 
