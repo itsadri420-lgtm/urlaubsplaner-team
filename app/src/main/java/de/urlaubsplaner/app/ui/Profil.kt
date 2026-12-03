@@ -5,12 +5,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -22,18 +23,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.urlaubsplaner.app.Config
+import de.urlaubsplaner.app.domain.Krankmeldung
 import de.urlaubsplaner.app.pdf.AntragPdf
+import de.urlaubsplaner.app.ui.theme.Marke
 
 @Composable
 fun ProfilScreen(vm: AppVM) {
     val p = vm.profil ?: return
     val c = LocalContext.current
     var hatBild by remember { mutableStateOf(AntragPdf.hintergrundDatei(c).exists()) }
+    var detail by remember { mutableStateOf<Krankmeldung?>(null) }
     val waehler = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             try {
@@ -45,53 +49,80 @@ fun ProfilScreen(vm: AppVM) {
             }
         }
     }
+    val gruppe = vm.gruppeInfo
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Karte {
-            Text(p.anzeigeName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(p.email)
-            Text(if (p.istAdmin) "Rolle: Admin" else "Rolle: Mitarbeiter")
-            Text("Abteilung: ${p.abteilung.ifBlank { "–" }}")
-            Text("Urlaubstage pro Jahr: ${p.jahresurlaub}")
-            Text("Resturlaub: ${p.uebertrag} Tage (gilt für ${p.uebertragJahr})")
-            Text("Arbeitstage: " + p.arbeitstage.sorted().mapNotNull { WOCHENTAGE.getOrNull(it - 1) }.joinToString(", "))
-            Text("Feiertage: ${vm.einstellungen.bundesland.anzeige}")
-            Text("Diese Werte kann nur der Admin ändern.", style = MaterialTheme.typography.bodySmall)
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Erscheinen(0) {
+                Karte(akzent = Marke.Gelb) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(p.anzeigeName, groesse = 64.dp)
+                        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                            Text(p.anzeigeName, style = MaterialTheme.typography.headlineSmall)
+                            Text(p.email, color = Marke.TextLeise)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Plakette(p.rollenName, Marke.Gelb)
+                        if (gruppe != null) Plakette("${gruppe.emoji} ${gruppe.name}", farbeAus(gruppe.farbe))
+                    }
+                    if (p.abteilung.isNotBlank()) Text("Abteilung: ${p.abteilung}")
+                    Text("Urlaubstage pro Jahr: ${p.jahresurlaub}")
+                    Text("Resturlaub: ${p.uebertrag} Tage (gilt für ${p.uebertragJahr})")
+                    Text("Arbeitstage: " + p.arbeitstage.sorted().mapNotNull { WOCHENTAGE.getOrNull(it - 1) }.joinToString(", "))
+                    Text("Feiertage: ${vm.einstellungen.bundesland.anzeige}")
+                    if (!p.istAdmin) {
+                        Text(
+                            if (p.istChef) "Deine Urlaubstage trägt der Admin ein." else "Diese Werte trägt dein Chef ein.",
+                            style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
+                        )
+                    }
+                }
+            }
         }
-        Karte {
-            Text("Hintergrundbild für PDF-Anträge", style = MaterialTheme.typography.titleMedium)
-            Text(if (hatBild) "Ein Bild ist gespeichert." else "Kein Bild gewählt (Farbverlauf).")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    waehler.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text(if (hatBild) "Ändern" else "Bild wählen") }
-                if (hatBild) {
-                    TextButton(onClick = {
-                        AntragPdf.hintergrundEntfernen(c)
-                        hatBild = false
-                    }) { Text("Entfernen") }
+        item { Abschnitt("Meine Krankmeldungen") }
+        if (vm.meineKrank.isEmpty()) item { Text("Keine Krankmeldungen.", color = Marke.TextLeise) }
+        vm.meineKrank.forEach { k -> item(key = "k${k.id}") { KrankZeile(vm, k, null) { detail = k } } }
+        item {
+            Erscheinen(1) {
+                Karte {
+                    Abschnitt("Hintergrund für PDF-Anträge")
+                    Text(if (hatBild) "Ein Bild ist gespeichert." else "Kein Bild gewählt (Farbverlauf).", color = Marke.TextLeise)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            waehler.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text(if (hatBild) "Ändern" else "Bild wählen") }
+                        if (hatBild) {
+                            TextButton(onClick = {
+                                AntragPdf.hintergrundEntfernen(c)
+                                hatBild = false
+                            }) { Text("Entfernen") }
+                        }
+                    }
                 }
             }
         }
         if (!p.istAdmin) {
-            OutlinedButton(
-                onClick = { mailSchreiben(c, Config.ADMIN_EMAIL, "Urlaubsplaner", "Hallo,\n\n") },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Admin per E-Mail kontaktieren") }
+            item {
+                OutlinedButton(
+                    onClick = { mailSchreiben(c, Config.ADMIN_EMAIL, "Urlaubsplaner", "Hallo,\n\n") },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Admin per E-Mail kontaktieren") }
+            }
         }
-        Button(
-            onClick = { vm.abmelden() },
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Abmelden") }
-        Text("Urlaubsplaner 2.0", style = MaterialTheme.typography.bodySmall)
+        item {
+            Button(
+                onClick = { vm.abmelden() },
+                colors = ButtonDefaults.buttonColors(containerColor = Marke.Rot),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Abmelden") }
+        }
+        item {
+            Text("Urlaubsplaner 3.0", style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise)
+            Spacer(Modifier.height(30.dp))
+        }
     }
+    val d = detail
+    if (d != null) KrankDetailDialog(vm, d, onClose = { detail = null })
 }
-
 

@@ -17,14 +17,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -37,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,17 +46,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.urlaubsplaner.app.domain.Antrag
 import de.urlaubsplaner.app.domain.AntragStatus
+import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.Urlaubsrechner
 import de.urlaubsplaner.app.domain.UrlaubsTyp
 import de.urlaubsplaner.app.pdf.AntragPdf
+import de.urlaubsplaner.app.ui.theme.Marke
 import java.io.File
-import java.time.LocalDate
 
 @Composable
 fun AntragKarte(
@@ -64,21 +68,25 @@ fun AntragKarte(
     zusatz: @Composable ColumnScope.() -> Unit = {},
     aktionen: @Composable RowScope.() -> Unit
 ) {
-    Karte {
+    Karte(akzent = Color(a.status.farbe)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (name != null) {
+                Avatar(name, groesse = 38.dp)
+                Spacer(Modifier.padding(start = 10.dp))
+            }
             Column(Modifier.weight(1f)) {
-                if (name != null) Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(a.typ.anzeige, style = if (name == null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
+                if (name != null) Text(name, style = MaterialTheme.typography.titleMedium)
+                Text(a.typ.anzeige, color = Marke.TextLeise, style = MaterialTheme.typography.bodySmall)
             }
             StatusChip(a.status)
         }
-        Text(zeitraum(a.von, a.bis))
+        Text(zeitraum(a.von, a.bis), style = MaterialTheme.typography.titleMedium)
         Text(
-            "$tage Urlaubstage" + if (!a.typ.zaehltGegenAnspruch) " (zählt nicht vom Jahresanspruch)" else "",
-            fontWeight = FontWeight.SemiBold
+            "$tage Urlaubstage" + if (!a.typ.zaehltGegenAnspruch) " · zählt nicht vom Anspruch" else "",
+            color = Marke.Gelb
         )
-        if (a.nachricht.isNotBlank()) Text("„${a.nachricht}“", fontStyle = FontStyle.Italic)
-        if (a.bemerkungAdmin.isNotBlank()) Text("Bemerkung Admin: ${a.bemerkungAdmin}")
+        if (a.nachricht.isNotBlank()) Text("„${a.nachricht}“", fontStyle = FontStyle.Italic, color = Marke.TextLeise)
+        if (a.bemerkungAdmin.isNotBlank()) Text("Bemerkung: ${a.bemerkungAdmin}")
         zusatz()
         Row(
             Modifier
@@ -92,52 +100,51 @@ fun AntragKarte(
 }
 
 @Composable
-fun AntragsListe(vm: AppVM, onNeu: () -> Unit, onBearbeiten: (Antrag) -> Unit, onPdf: (Antrag) -> Unit) {
+fun AntragsListe(vm: AppVM, navi: Navi) {
     var loeschen by remember { mutableStateOf<Antrag?>(null) }
     var zurueck by remember { mutableStateOf<Antrag?>(null) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onNeu,
+                onClick = { navi.oeffnen(Ansicht.Formular(null, null)) },
+                containerColor = Marke.Gelb,
+                contentColor = Marke.Navy,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Neuer Antrag") }
+                text = { Text("Neuer Antrag", fontWeight = FontWeight.Bold) }
             )
         }
     ) { pad ->
-        if (vm.antraege.isEmpty()) {
-            Box(
-                Modifier
-                    .padding(pad)
-                    .fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) { Text("Noch keine Anträge.") }
-        } else {
-            LazyColumn(
-                Modifier.padding(pad),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item { Text("Meine Anträge", style = MaterialTheme.typography.headlineSmall) }
-                items(vm.antraege.sortedByDescending { it.von }, key = { it.id }) { a ->
+        LazyColumn(
+            Modifier.padding(pad),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item { Text("Meine Anträge", style = MaterialTheme.typography.headlineSmall) }
+            if (vm.antraege.isEmpty()) {
+                item { Hinweis("Noch keine Anträge. Tippe unten auf „Neuer Antrag“.") }
+            }
+            itemsIndexed(vm.antraege.sortedByDescending { it.von }, key = { _, a -> a.id }) { idx, a ->
+                Erscheinen(idx) {
                     AntragKarte(a, null, vm.tageFuer(a)) {
                         when (a.status) {
                             AntragStatus.ENTWURF -> {
                                 TextButton(onClick = { loeschen = a }) { Text("Löschen") }
-                                TextButton(onClick = { onBearbeiten(a) }) { Text("Bearbeiten") }
+                                TextButton(onClick = { navi.oeffnen(Ansicht.Formular(a, null)) }) { Text("Bearbeiten") }
                                 TextButton(onClick = { vm.statusSetzen(a, AntragStatus.BEANTRAGT) }) { Text("Beantragen") }
                             }
                             AntragStatus.BEANTRAGT -> {
                                 TextButton(onClick = { zurueck = a }) { Text("Zurückziehen") }
-                                TextButton(onClick = { onBearbeiten(a) }) { Text("Bearbeiten") }
+                                TextButton(onClick = { navi.oeffnen(Ansicht.Formular(a, null)) }) { Text("Bearbeiten") }
                             }
                             else -> {}
                         }
-                        TextButton(onClick = { onPdf(a) }) { Text("PDF") }
+                        TextButton(onClick = { navi.pdf(a) }) { Text("PDF") }
                     }
                 }
-                item { Spacer(Modifier.height(80.dp)) }
             }
+            item { Spacer(Modifier.height(90.dp)) }
         }
     }
 
@@ -165,22 +172,38 @@ fun AntragsListe(vm: AppVM, onNeu: () -> Unit, onBearbeiten: (Antrag) -> Unit, o
     }
 }
 
+/**
+ * Antrag anlegen oder bearbeiten.
+ * [fuer] ist die Person, für die der Urlaub gilt. Trägt der Chef für einen Mitarbeiter ein,
+ * wird der Urlaub direkt als genehmigt gespeichert.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AntragFormular(vm: AppVM, vorhanden: Antrag?, onFertig: () -> Unit) {
-    val p = vm.profil ?: return
+fun AntragFormular(vm: AppVM, vorhanden: Antrag?, fuer: Profil, onFertig: () -> Unit) {
+    val ich = vm.profil ?: return
+    val fuerAndere = fuer.id != ich.id
     var von by remember { mutableStateOf(vorhanden?.von) }
     var bis by remember { mutableStateOf(vorhanden?.bis) }
     var typ by remember { mutableStateOf(vorhanden?.typ ?: UrlaubsTyp.ERHOLUNG) }
     var nachricht by remember { mutableStateOf(vorhanden?.nachricht ?: "") }
     var dialog by remember { mutableStateOf(0) }
-    val k = vm.kontext(p)
+    val k = vm.kontext(fuer)
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text(if (vorhanden == null) "Neuer Urlaubsantrag" else "Antrag bearbeiten") },
-                navigationIcon = { IconButton(onClick = onFertig) { Icon(Icons.Default.Close, "Schließen") } }
+                title = {
+                    Text(
+                        when {
+                            fuerAndere -> "Urlaub für ${fuer.anzeigeName}"
+                            vorhanden == null -> "Neuer Urlaubsantrag"
+                            else -> "Antrag bearbeiten"
+                        }
+                    )
+                },
+                navigationIcon = { IconButton(onClick = onFertig) { Icon(Icons.Default.ArrowBack, "Zurück") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         }
     ) { pad ->
@@ -194,16 +217,16 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, onFertig: () -> Unit) {
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { dialog = 1 }, modifier = Modifier.weight(1f)) {
-                    Text(von?.let { "Von: ${it.kurz()}" } ?: "Beginn wählen")
+                    Text(von?.let { "Von ${it.kurz()}" } ?: "Beginn wählen")
                 }
                 OutlinedButton(onClick = { dialog = 2 }, modifier = Modifier.weight(1f)) {
-                    Text(bis?.let { "Bis: ${it.kurz()}" } ?: "Ende wählen")
+                    Text(bis?.let { "Bis ${it.kurz()}" } ?: "Ende wählen")
                 }
             }
             Auswahl("Urlaubsart", typ, UrlaubsTyp.values().toList(), { it.anzeige }) { typ = it }
             OutlinedTextField(
                 nachricht, { nachricht = it.take(500) },
-                label = { Text("Nachricht an den Admin (optional)") },
+                label = { Text(if (fuerAndere) "Notiz (optional)" else "Nachricht an den Chef (optional)") },
                 minLines = 2, modifier = Modifier.fillMaxWidth()
             )
 
@@ -216,54 +239,72 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, onFertig: () -> Unit) {
                 } else {
                     val tage = Urlaubsrechner.urlaubstage(v, b, k)
                     kannSenden = tage > 0
-                    Karte {
-                        Text(zeitraum(v, b), style = MaterialTheme.typography.labelLarge)
-                        Text("$tage Urlaubstage", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Karte(akzent = Marke.Gelb) {
+                        Text(zeitraum(v, b), style = MaterialTheme.typography.labelLarge, color = Marke.TextLeise)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            AnimierteZahl(tage, MaterialTheme.typography.displaySmall, farbe = Marke.Gelb)
+                            Text(" Urlaubstage", Modifier.padding(bottom = 6.dp))
+                        }
                         Text(
-                            "Feiertage (${vm.einstellungen.bundesland.anzeige}) und Tage, an denen du nicht arbeitest, zählen nicht.",
-                            style = MaterialTheme.typography.bodySmall
+                            "Feiertage (${vm.einstellungen.bundesland.anzeige}) und freie Wochentage zählen nicht.",
+                            style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
                         )
                     }
-                    if (tage == 0) Warnung("Im Zeitraum liegt kein Arbeitstag – dafür brauchst du keinen Urlaub.")
-                    vm.pruefen(p, vorhanden?.id, v, b, typ, vm.antraege).forEach { Warnung(it) }
-                    val kollegen = vm.kollegenImZeitraum(p.id, v, b)
+                    if (tage == 0) Warnung("Im Zeitraum liegt kein Arbeitstag – dafür braucht es keinen Urlaub.")
+                    vm.pruefen(fuer, vorhanden?.id, v, b, typ).forEach { Warnung(it) }
+                    val kollegen = vm.kollegenImZeitraum(fuer, v, b)
                     if (kollegen.isNotEmpty()) {
-                        Karte {
-                            Text("Kollegen in diesem Zeitraum (${kollegen.size})", style = MaterialTheme.typography.titleSmall)
+                        Karte(akzent = Marke.Cyan) {
+                            Abschnitt("Im Team gleichzeitig weg (${kollegen.size})")
                             kollegen.forEach {
                                 Text("• ${it.name}: ${it.von.kurz()} – ${it.bis.kurz()} (${it.status.anzeige})")
                             }
                         }
-                    } else if (tage > 0) {
-                        Hinweis("Im Zeitraum ist noch kein Kollege abwesend.")
+                    } else if (tage > 0 && fuer.gruppeId != null) {
+                        Hinweis("Im Zeitraum ist niemand aus dem Team weg.")
                     }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(
-                    enabled = kannSenden && !vm.laedt,
-                    onClick = {
-                        if (v != null && b != null) {
-                            vm.antragSpeichern(vorhanden?.id, v, b, typ, nachricht, AntragStatus.ENTWURF, onFertig)
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Als Entwurf") }
+            if (fuerAndere || ich.istAdmin) {
                 Button(
                     enabled = kannSenden && !vm.laedt,
                     onClick = {
                         if (v != null && b != null) {
-                            vm.antragSpeichern(vorhanden?.id, v, b, typ, nachricht, AntragStatus.BEANTRAGT, onFertig)
+                            vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.GENEHMIGT, onFertig)
                         }
                     },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Beantragen") }
+                    colors = ButtonDefaults.buttonColors(containerColor = Marke.Gruen),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Als genehmigt eintragen") }
             }
-            Text(
-                "Nur der Admin kann Anträge genehmigen. Die App genehmigt nichts automatisch und lehnt nichts automatisch ab.",
-                style = MaterialTheme.typography.bodySmall
-            )
+            if (!fuerAndere) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        enabled = kannSenden && !vm.laedt,
+                        onClick = {
+                            if (v != null && b != null) {
+                                vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.ENTWURF, onFertig)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Als Entwurf") }
+                    Button(
+                        enabled = kannSenden && !vm.laedt,
+                        onClick = {
+                            if (v != null && b != null) {
+                                vm.antragSpeichern(fuer, vorhanden?.id, v, b, typ, nachricht, AntragStatus.BEANTRAGT, onFertig)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Marke.Gelb, contentColor = Marke.Navy),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Beantragen", fontWeight = FontWeight.Bold) }
+                }
+                Text(
+                    "Dein Chef entscheidet über den Antrag. Die App genehmigt oder lehnt nichts automatisch ab.",
+                    style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
+                )
+            }
         }
     }
 
@@ -281,6 +322,59 @@ fun AntragFormular(vm: AppVM, vorhanden: Antrag?, onFertig: () -> Unit) {
             dialog = 0
         }, { dialog = 0 })
     }
+}
+
+/** Genehmigen, ablehnen oder stornieren – mit optionaler Bemerkung und E-Mail. */
+@Composable
+fun EntscheidungDialog(vm: AppVM, a: Antrag, neu: AntragStatus, onClose: () -> Unit) {
+    val c = LocalContext.current
+    val ap = vm.profilVon(a.userId)
+    var bemerkung by remember { mutableStateOf("") }
+    var mail by remember { mutableStateOf(false) }
+    val wort = when (neu) {
+        AntragStatus.GENEHMIGT -> "genehmigt"
+        AntragStatus.ABGELEHNT -> "abgelehnt"
+        else -> "storniert"
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Antrag $wort?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${ap?.anzeigeName ?: ""}\n${zeitraum(a.von, a.bis)}")
+                OutlinedTextField(
+                    bemerkung, { bemerkung = it.take(300) },
+                    label = { Text("Bemerkung (optional)") }, modifier = Modifier.fillMaxWidth()
+                )
+                if (ap != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = mail, onCheckedChange = { mail = it })
+                        Text("Zusätzlich per E-Mail informieren")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    vm.entscheiden(a, neu, bemerkung)
+                    if (mail && ap != null) {
+                        mailSchreiben(
+                            c, ap.email, "Dein Urlaubsantrag wurde $wort",
+                            "Hallo ${ap.name},\n\ndein Urlaubsantrag für ${zeitraum(a.von, a.bis)} wurde $wort." +
+                                (if (bemerkung.isNotBlank()) "\n\nBemerkung: ${bemerkung.trim()}" else "") +
+                                "\n\nViele Grüße"
+                        )
+                    }
+                    onClose()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (neu == AntragStatus.GENEHMIGT) Marke.Gruen else Marke.Rot
+                )
+            ) { Text("Bestätigen") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Abbrechen") } }
+    )
 }
 
 @Composable
@@ -302,6 +396,7 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
         }
     }
     val antragsteller = vm.profilVon(a.userId) ?: vm.profil ?: return
+    val team = vm.gruppeVon(antragsteller)?.name ?: ""
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -312,7 +407,7 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
                 Text(
                     if (hatBild) "Ein Hintergrundbild ist gespeichert."
                     else "Kein Hintergrundbild gewählt – es wird ein Farbverlauf verwendet.",
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall, color = Marke.TextLeise
                 )
                 OutlinedButton(
                     onClick = { waehler.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -326,7 +421,7 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
                 }
                 val f = datei
                 if (f != null) {
-                    Text("PDF ist fertig.", fontWeight = FontWeight.SemiBold)
+                    Text("PDF ist fertig.", fontWeight = FontWeight.SemiBold, color = Marke.Gruen)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { dateiOeffnen(c, f, "application/pdf") }) { Text("Öffnen") }
                         Button(onClick = { dateiTeilen(c, f, "application/pdf", "Urlaubsantrag senden") }) { Text("Teilen") }
@@ -337,7 +432,7 @@ fun PdfDialog(vm: AppVM, a: Antrag, onClose: () -> Unit) {
         confirmButton = {
             Button(onClick = {
                 try {
-                    datei = AntragPdf.erstellen(c, a, antragsteller, vm.tageFuer(a), hatBild && mitBild)
+                    datei = AntragPdf.erstellen(c, a, antragsteller, vm.tageFuer(a), hatBild && mitBild, team)
                 } catch (e: Exception) {
                     vm.meldung = "PDF konnte nicht erstellt werden: ${e.message}"
                 }

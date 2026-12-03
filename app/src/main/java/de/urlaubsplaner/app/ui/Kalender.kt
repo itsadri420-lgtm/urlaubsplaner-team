@@ -40,13 +40,14 @@ import androidx.compose.ui.unit.sp
 import de.urlaubsplaner.app.domain.AntragStatus
 import de.urlaubsplaner.app.domain.Feiertage
 import de.urlaubsplaner.app.domain.Urlaubsrechner
+import de.urlaubsplaner.app.ui.theme.Marke
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
 private val FARBE_FEIERTAG = Color(0xFFDC2626)
-private val FARBE_KOLLEGEN = Color(0xFF7C3AED)
+private val FARBE_KOLLEGEN = Marke.Lila
 
 @Composable
 fun Kalender(vm: AppVM) {
@@ -58,6 +59,7 @@ fun Kalender(vm: AppVM) {
     val heute = LocalDate.now()
     val eigene = vm.antraege.filter { it.status == AntragStatus.GENEHMIGT || it.status == AntragStatus.BEANTRAGT }
     val andere = vm.abwesenheiten.filter { it.userId != p.id }
+    val krank = vm.meineKrank
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -107,6 +109,7 @@ fun Kalender(vm: AppVM) {
                                     .let { s -> if (AntragStatus.GENEHMIGT in s) AntragStatus.GENEHMIGT else s.firstOrNull() }
                                 TagZelle(
                                     d = d,
+                                    krank = krank.any { !d.isBefore(it.von) && !d.isAfter(it.bis) },
                                     feiertag = Feiertage.istFeiertag(d, land),
                                     arbeitstag = Urlaubsrechner.istArbeitstag(d, k),
                                     eigenerStatus = eigenerStatus,
@@ -131,6 +134,7 @@ fun Kalender(vm: AppVM) {
                     val feiertag = Feiertage.name(d, land)
                     if (feiertag != null) Text("Feiertag: $feiertag", color = FARBE_FEIERTAG)
                     else if (!Urlaubsrechner.istArbeitstag(d, k)) Text("Für dich kein Arbeitstag.")
+                    if (krank.any { !d.isBefore(it.von) && !d.isAfter(it.bis) }) Plakette("Du: krank", Marke.Rot)
                     val liste = eigene.filter { !d.isBefore(it.von) && !d.isAfter(it.bis) }.map { "Du" to it.status } +
                         andere.filter { !d.isBefore(it.von) && !d.isAfter(it.bis) }.map { it.name to it.status }
                     if (liste.isEmpty()) {
@@ -152,6 +156,7 @@ fun Kalender(vm: AppVM) {
 @Composable
 private fun TagZelle(
     d: LocalDate,
+    krank: Boolean,
     feiertag: Boolean,
     arbeitstag: Boolean,
     eigenerStatus: AntragStatus?,
@@ -165,6 +170,7 @@ private fun TagZelle(
     val hintergrund = when {
         eigenerStatus == AntragStatus.GENEHMIGT -> Color(AntragStatus.GENEHMIGT.farbe)
         eigenerStatus != null -> Color(eigenerStatus.farbe).copy(alpha = 0.45f)
+        krank -> Marke.Rot.copy(alpha = 0.55f)
         feiertag -> FARBE_FEIERTAG.copy(alpha = 0.15f)
         else -> Color.Transparent
     }
@@ -215,6 +221,7 @@ private fun Legende() {
         LegendenPunkt(Color(AntragStatus.GENEHMIGT.farbe), "Dein Urlaub (genehmigt)")
         LegendenPunkt(Color(AntragStatus.BEANTRAGT.farbe).copy(alpha = 0.45f), "Dein Urlaub (beantragt)")
         LegendenPunkt(FARBE_FEIERTAG.copy(alpha = 0.3f), "Feiertag")
+        LegendenPunkt(Marke.Rot.copy(alpha = 0.55f), "Du warst krank")
         LegendenPunkt(FARBE_KOLLEGEN, "Zahl = Kollegen abwesend")
         Text("Graue Zahlen: Tage, an denen du nicht arbeitest.", style = MaterialTheme.typography.bodySmall)
     }
