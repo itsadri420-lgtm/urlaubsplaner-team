@@ -1,22 +1,31 @@
 package de.urlaubsplaner.app.ui
 
 import android.app.Application
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.urlaubsplaner.app.data.Api
 import de.urlaubsplaner.app.data.ApiFehler
+import de.urlaubsplaner.app.data.Bilder
 import de.urlaubsplaner.app.domain.Abwesenheit
 import de.urlaubsplaner.app.domain.Antrag
 import de.urlaubsplaner.app.domain.AntragStatus
 import de.urlaubsplaner.app.domain.Bilanz
 import de.urlaubsplaner.app.domain.Bundesland
 import de.urlaubsplaner.app.domain.Einstellungen
+import de.urlaubsplaner.app.domain.Gruppe
+import de.urlaubsplaner.app.domain.Krankmeldung
 import de.urlaubsplaner.app.domain.Profil
 import de.urlaubsplaner.app.domain.RechnerKontext
 import de.urlaubsplaner.app.domain.Sperre
+import de.urlaubsplaner.app.domain.TeamMitglied
 import de.urlaubsplaner.app.domain.Urlaubsrechner
 import de.urlaubsplaner.app.domain.UrlaubsTyp
 import de.urlaubsplaner.app.domain.alle
@@ -27,8 +36,9 @@ import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.UUID
 
-enum class Phase { LADEN, KONFIG, LOGIN, WARTEN, DEAKTIVIERT, APP }
+enum class Phase { LADEN, LOGIN, BEITRETEN, DEAKTIVIERT, APP }
 
 class AppVM(app: Application) : AndroidViewModel(app) {
 
@@ -40,9 +50,12 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         private set
     var meldung by mutableStateOf<String?>(null)
 
+    // ---- eigene Daten
     var profil by mutableStateOf<Profil?>(null)
         private set
     var antraege by mutableStateOf<List<Antrag>>(emptyList())
+        private set
+    var meineKrank by mutableStateOf<List<Krankmeldung>>(emptyList())
         private set
     var abwesenheiten by mutableStateOf<List<Abwesenheit>>(emptyList())
         private set
@@ -50,14 +63,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         private set
     var einstellungen by mutableStateOf(Einstellungen())
         private set
-    var alleProfile by mutableStateOf<List<Profil>>(emptyList())
+    var gruppeInfo by mutableStateOf<Gruppe?>(null)
         private set
-    var alleAntraege by mutableStateOf<List<Antrag>>(emptyList())
+    var team by mutableStateOf<List<TeamMitglied>>(emptyList())
+        private set
+
+    // ---- Verwaltung (Chef: eigene Mitarbeiter, Admin: alle)
+    var personen by mutableStateOf<List<Profil>>(emptyList())
+        private set
+    var verwalteteAntraege by mutableStateOf<List<Antrag>>(emptyList())
+        private set
+    var gruppen by mutableStateOf<List<Gruppe>>(emptyList())
+        private set
+    var krank by mutableStateOf<List<Krankmeldung>>(emptyList())
         private set
 
     var jahr by mutableStateOf(LocalDate.now().year)
 
-    val serverFestEingetragen: Boolean get() = api.istFestEingetragen()
+    /** Geladene Fotos der Krankmeldungen (Pfad -> Bild). */
+    val fotos = mutableStateMapOf<String, ImageBitmap>()
+    private val fotoLaedt = mutableSetOf<String>()
 
     init {
         start()
@@ -82,10 +107,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
 
     fun start() {
         aktion {
-            if (!api.istKonfiguriert()) {
-                phase = Phase.KONFIG
-                return@aktion
-            }
             if (!api.hatSitzung()) {
                 phase = Phase.LOGIN
                 return@aktion
@@ -104,22 +125,6 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun serverAendern() {
-        api.sitzungLoeschen()
-        phase = Phase.KONFIG
-    }
-
-    fun konfigurieren(url: String, key: String) {
-        when {
-            !url.trim().startsWith("https://") -> meldung = "Die URL muss mit https:// beginnen."
-            key.isBlank() -> meldung = "Bitte den anon-Key eintragen."
-            else -> {
-                api.konfigurieren(url, key)
-                start()
-            }
-        }
-    }
-
     fun anmelden(email: String, passwort: String) {
         aktion {
             io { api.anmelden(email, passwort) }
@@ -127,13 +132,18 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun registrieren(name: String, email: String, passwort: String) {
+    fun registrieren(name: String, email: String, passwort: String, code: String) {
         aktion {
-            val mitSitzung = io { api.registrieren(email, passwort, name) }
+            val mitSitzung = io { api.registrieren(email, passwort, name, code) }
             if (mitSitzung) {
                 laden()
+                meldung = when {
+                    profil?.istAdmin == true -> "Willkommen, Admin!"
+                    profil?.istChef == true -> "Willkommen! Du bist als Chef registriert."
+                    else -> "Willkommen im Team ${gruppeInfo?.name ?: ""}!"
+                }
             } else {
-                meldung = "Registriert. Bitte bestätige zuerst den Link in deiner E-Mail und melde dich dann an."
+                meldung = "Registriert. Bitte bestätige den Link in deiner E-Mail und melde dich dann an."
             }
         }
     }
@@ -143,9 +153,15 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             io { api.abmelden() }
             profil = null
             antraege = emptyList()
+            meineKrank = emptyList()
             abwesenheiten = emptyList()
-            alleProfile = emptyList()
-            alleAntraege = emptyList()
+            personen = emptyList()
+            verwalteteAntraege = emptyList()
+            gruppen = emptyList()
+            krank = emptyList()
+            gruppeInfo = null
+            team = emptyList()
+            fotos.clear()
             phase = Phase.LOGIN
         }
     }
@@ -169,16 +185,13 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
         val p = Profil.aus(pListe.getJSONObject(0))
         profil = p
-        when (p.status) {
-            "aktiv" -> {}
-            "deaktiviert" -> {
-                phase = Phase.DEAKTIVIERT
-                return
-            }
-            else -> {
-                phase = Phase.WARTEN
-                return
-            }
+        if (!p.istAktiv) {
+            phase = Phase.DEAKTIVIERT
+            return
+        }
+        if (p.rolle == "mitarbeiter" && p.gruppeId == null) {
+            phase = Phase.BEITRETEN
+            return
         }
         val e = io { api.liste("einstellungen?id=eq.1&select=*") }
         einstellungen = if (e.length() > 0) {
@@ -188,63 +201,108 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             Einstellungen()
         }
         antraege = io { api.liste("antraege?user_id=eq.$uid&select=*&order=von.asc") }.alle { Antrag.aus(it) }
+        meineKrank = io { api.liste("krankmeldungen?user_id=eq.$uid&select=*&order=von.desc") }.alle { Krankmeldung.aus(it) }
         abwesenheiten = io { api.liste("abwesenheiten?select=*&order=von.asc") }.alle { Abwesenheit.aus(it) }
         sperren = io { api.liste("sperren?select=*&order=von.asc") }.alle { Sperre.aus(it) }
-        if (p.istAdmin) {
-            alleProfile = io { api.liste("profile?select=*&order=name.asc") }.alle { Profil.aus(it) }
-            alleAntraege = io { api.liste("antraege?select=*&order=von.asc") }.alle { Antrag.aus(it) }
+
+        if (p.rolle == "mitarbeiter") {
+            gruppeInfo = io { api.liste("meine_gruppe_info?select=*") }.alle { Gruppe.aus(it) }.firstOrNull()
+            team = io { api.liste("mein_team?select=*&order=name.asc") }.alle { TeamMitglied.aus(it) }
+            personen = emptyList()
+            verwalteteAntraege = emptyList()
+            gruppen = emptyList()
+            krank = emptyList()
         } else {
-            alleProfile = emptyList()
-            alleAntraege = emptyList()
+            gruppeInfo = null
+            team = emptyList()
+            personen = io { api.liste("profile?id=neq.$uid&select=*&order=name.asc") }.alle { Profil.aus(it) }
+            verwalteteAntraege = io { api.liste("antraege?user_id=neq.$uid&select=*&order=von.asc") }.alle { Antrag.aus(it) }
+            gruppen = io { api.liste("gruppen?select=*&order=name.asc") }.alle { Gruppe.aus(it) }
+            krank = io { api.liste("krankmeldungen?user_id=neq.$uid&select=*&order=von.desc") }.alle { Krankmeldung.aus(it) }
         }
         phase = Phase.APP
     }
 
     fun codeEinloesen(code: String) {
         aktion {
-            val ok = io { api.rpc("code_einloesen", JSONObject().put("code", code.trim())) } == "true"
-            if (ok) {
-                laden()
-                meldung = "Freigeschaltet. Willkommen!"
-            } else {
+            val roh = io { api.rpc("code_einloesen", JSONObject().put("code", code.trim())) }
+            val antwort = roh.trim().trim('"')
+            if (antwort.isEmpty()) {
                 meldung = "Der Code ist falsch."
+            } else {
+                laden()
+                meldung = if (antwort == "chef") "Du bist jetzt als Chef eingetragen." else "Willkommen im Team $antwort!"
             }
         }
     }
 
-    // ------------------------------------------------------------ Berechnungen
+    // ------------------------------------------------------------ Hilfen für Berechnungen
+
+    val ich: Profil? get() = profil
 
     fun kontext(p: Profil) = RechnerKontext(einstellungen.bundesland, p.arbeitsWochentage)
 
     fun profilVon(id: String): Profil? =
-        if (id == profil?.id) profil else alleProfile.firstOrNull { it.id == id }
+        if (id == profil?.id) profil else personen.firstOrNull { it.id == id }
 
-    fun eigeneBilanz(j: Int): Bilanz? {
-        val p = profil ?: return null
-        return Urlaubsrechner.bilanz(j, antraege, kontext(p), p.jahresurlaub, p.uebertragFuer(j))
-    }
+    fun antraegeVon(p: Profil): List<Antrag> =
+        if (p.id == profil?.id) antraege else verwalteteAntraege.filter { it.userId == p.id }
 
-    fun bilanzFuer(p: Profil, j: Int): Bilanz =
-        Urlaubsrechner.bilanz(j, alleAntraege.filter { it.userId == p.id }, kontext(p), p.jahresurlaub, p.uebertragFuer(j))
+    fun krankVon(p: Profil): List<Krankmeldung> =
+        if (p.id == profil?.id) meineKrank else krank.filter { it.userId == p.id }
+
+    fun bilanz(p: Profil, j: Int): Bilanz =
+        Urlaubsrechner.bilanz(j, antraegeVon(p), kontext(p), p.jahresurlaub, p.uebertragFuer(j))
+
+    fun eigeneBilanz(j: Int): Bilanz? = profil?.let { bilanz(it, j) }
 
     fun tageFuer(a: Antrag): Int {
-        val p = profilVon(a.userId) ?: profil ?: return a.tage
+        val p = profilVon(a.userId) ?: return a.tage
         return Urlaubsrechner.urlaubstage(a.von, a.bis, kontext(p))
     }
 
-    fun kollegenImZeitraum(userId: String, von: LocalDate, bis: LocalDate): List<Abwesenheit> =
-        abwesenheiten.filter { it.userId != userId && Urlaubsrechner.ueberschneidet(it.von, it.bis, von, bis) }
+    fun krankTage(p: Profil, j: Int): Int {
+        val k = kontext(p)
+        return krankVon(p).sumOf { Urlaubsrechner.urlaubstageImJahr(it.von, it.bis, j, k) }
+    }
+
+    fun gruppeVon(p: Profil): Gruppe? {
+        val gid = p.gruppeId ?: return null
+        return gruppen.firstOrNull { it.id == gid } ?: gruppeInfo?.takeIf { it.id == gid }
+    }
+
+    fun gruppenVonChef(chefId: String): List<Gruppe> = gruppen.filter { it.chefId == chefId }
+
+    fun mitglieder(g: Gruppe): List<Profil> = personen.filter { it.gruppeId == g.id && it.istAktiv }
+
+    fun mitarbeiterVonChef(chefId: String): List<Profil> = personen.filter { it.chefId == chefId }
+
+    fun chefs(): List<Profil> = personen.filter { it.rolle == "chef" }
+
+    fun maxAbwesendFuer(p: Profil): Int = gruppeVon(p)?.maxAbwesend ?: einstellungen.maxAbwesend
+
+    fun istKrankAm(p: Profil, tag: LocalDate): Boolean =
+        krankVon(p).any { !tag.isBefore(it.von) && !tag.isAfter(it.bis) }
+
+    fun istImUrlaubAm(p: Profil, tag: LocalDate): Boolean =
+        antraegeVon(p).any { it.status == AntragStatus.GENEHMIGT && !tag.isBefore(it.von) && !tag.isAfter(it.bis) }
+
+    /** Kollegen derselben Gruppe, die im Zeitraum Urlaub haben oder beantragt haben. */
+    fun kollegenImZeitraum(p: Profil, von: LocalDate, bis: LocalDate): List<Abwesenheit> {
+        val gid = p.gruppeId ?: return emptyList()
+        return abwesenheiten.filter {
+            it.userId != p.id && it.gruppeId == gid && Urlaubsrechner.ueberschneidet(it.von, it.bis, von, bis)
+        }
+    }
+
+    /** Sperren, die für diese Person gelten (vom Admin oder von ihrem Chef). */
+    fun sperrenFuer(p: Profil): List<Sperre> =
+        sperren.filter { it.chefId == null || it.chefId == p.chefId || it.chefId == p.id }
 
     /** Alle Warnungen zu einem (geplanten) Antrag. Es wird nichts automatisch abgelehnt. */
-    fun pruefen(
-        p: Profil,
-        ohneId: Long?,
-        von: LocalDate,
-        bis: LocalDate,
-        typ: UrlaubsTyp,
-        eigene: List<Antrag>
-    ): List<String> {
+    fun pruefen(p: Profil, ohneId: Long?, von: LocalDate, bis: LocalDate, typ: UrlaubsTyp): List<String> {
         val k = kontext(p)
+        val eigene = antraegeVon(p)
         val w = mutableListOf<String>()
         if (typ.zaehltGegenAnspruch) {
             for (j in von.year..bis.year) {
@@ -254,8 +312,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 if (tageJ > b.verfuegbar) {
                     w += "Nicht genug Urlaubstage $j: benötigt $tageJ, verfügbar ${b.verfuegbar}."
                 } else if (tageJ > b.nachOffenen) {
-                    w += "Zusammen mit den offenen Anträgen reichen die Tage $j nicht: benötigt $tageJ, " +
-                        "nach offenen Anträgen frei ${b.nachOffenen}."
+                    w += "Mit den offenen Anträgen reichen die Tage $j nicht: benötigt $tageJ, danach frei ${b.nachOffenen}."
                 }
             }
         }
@@ -264,26 +321,29 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 (it.status == AntragStatus.BEANTRAGT || it.status == AntragStatus.GENEHMIGT) &&
                 Urlaubsrechner.ueberschneidet(it.von, it.bis, von, bis)
         }.forEach {
-            w += "Überschneidet sich mit eigenem Antrag ${it.von.kurz()} – ${it.bis.kurz()} (${it.status.anzeige})."
+            w += "Überschneidet sich mit ${it.von.kurz()} – ${it.bis.kurz()} (${it.status.anzeige})."
         }
-        sperren.filter { Urlaubsrechner.ueberschneidet(it.von, it.bis, von, bis) }.forEach {
+        sperrenFuer(p).filter { Urlaubsrechner.ueberschneidet(it.von, it.bis, von, bis) }.forEach {
             w += "Urlaubssperre: ${it.bezeichnung.ifBlank { "Sperre" }} (${it.von.kurz()} – ${it.bis.kurz()})."
         }
-        val kollegen = kollegenImZeitraum(p.id, von, bis)
+        val kollegen = kollegenImZeitraum(p, von, bis)
         if (kollegen.isNotEmpty()) {
             val spitze = Urlaubsrechner.maxGleichzeitig(von, bis, kollegen.map { it.von to it.bis }, k)
             val gesamt = spitze.anzahl + 1
-            if (spitze.tag != null && gesamt > einstellungen.maxAbwesend) {
-                w += "Besetzung: Am ${spitze.tag.kurz()} wären $gesamt Personen gleichzeitig weg " +
-                    "(erlaubt: ${einstellungen.maxAbwesend})."
+            val max = maxAbwesendFuer(p)
+            if (spitze.tag != null && gesamt > max) {
+                w += "Besetzung: Am ${spitze.tag.kurz()} wären $gesamt Personen gleichzeitig weg (erlaubt: $max)."
             }
         }
+        val kranke = krankVon(p).filter { Urlaubsrechner.ueberschneidet(it.von, it.bis, von, bis) }
+        if (kranke.isNotEmpty()) w += "Im Zeitraum ist eine Krankmeldung eingetragen."
         return w
     }
 
     // ------------------------------------------------------------ Anträge
 
     fun antragSpeichern(
+        fuer: Profil,
         id: Long?,
         von: LocalDate,
         bis: LocalDate,
@@ -292,9 +352,8 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         status: AntragStatus,
         onFertig: () -> Unit
     ) {
-        val p = profil ?: return
         aktion {
-            val tage = Urlaubsrechner.urlaubstage(von, bis, kontext(p))
+            val tage = Urlaubsrechner.urlaubstage(von, bis, kontext(fuer))
             val o = JSONObject()
                 .put("von", von.toString())
                 .put("bis", bis.toString())
@@ -303,13 +362,18 @@ class AppVM(app: Application) : AndroidViewModel(app) {
                 .put("nachricht", nachricht.trim())
                 .put("status", status.name)
             if (id == null) {
+                if (fuer.id != profil?.id) o.put("user_id", fuer.id)
                 io { api.einfuegen("antraege", o) }
             } else {
                 val r = io { api.aendern("antraege?id=eq.$id", o) }
                 if (r.length() == 0) throw ApiFehler("Der Antrag konnte nicht geändert werden.")
             }
             laden()
-            meldung = if (status == AntragStatus.BEANTRAGT) "Antrag eingereicht." else "Entwurf gespeichert."
+            meldung = when (status) {
+                AntragStatus.BEANTRAGT -> "Antrag eingereicht."
+                AntragStatus.GENEHMIGT -> "Urlaub eingetragen."
+                else -> "Entwurf gespeichert."
+            }
             onFertig()
         }
     }
@@ -327,11 +391,11 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         aktion {
             io { api.loeschen("antraege?id=eq.${a.id}") }
             laden()
-            meldung = "Entwurf gelöscht."
+            meldung = "Antrag gelöscht."
         }
     }
 
-    /** Nur Admin: genehmigen, ablehnen oder stornieren. */
+    /** Chef/Admin: genehmigen, ablehnen oder stornieren. */
     fun entscheiden(a: Antrag, neu: AntragStatus, bemerkung: String) {
         aktion {
             val o = JSONObject().put("status", neu.name).put("bemerkung_admin", bemerkung.trim())
@@ -342,38 +406,102 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ------------------------------------------------------------ Admin
+    // ------------------------------------------------------------ Gruppen
 
-    fun freigeben(p: Profil, onCode: (String) -> Unit) {
+    fun gruppeSpeichern(
+        id: Long?,
+        name: String,
+        beschreibung: String,
+        farbe: String,
+        emoji: String,
+        maxAbwesend: Int,
+        onFertig: () -> Unit
+    ) {
         aktion {
-            val code = io { api.rpc("freigeben", JSONObject().put("ziel", p.id)) }.trim('"')
+            val o = JSONObject()
+                .put("name", name.trim())
+                .put("beschreibung", beschreibung.trim())
+                .put("farbe", farbe)
+                .put("emoji", emoji)
+                .put("max_abwesend", maxAbwesend.coerceAtLeast(1))
+            if (id == null) {
+                o.put("chef_id", profil?.id ?: "")
+                o.put("code", "NEU")
+                io { api.einfuegen("gruppen", o) }
+            } else {
+                val r = io { api.aendern("gruppen?id=eq.$id", o) }
+                if (r.length() == 0) throw ApiFehler("Gruppe wurde nicht gespeichert.")
+            }
             laden()
-            onCode(code)
+            meldung = if (id == null) "Gruppe erstellt." else "Gruppe gespeichert."
+            onFertig()
         }
     }
 
-    fun profilSpeichern(id: String, o: JSONObject) {
+    fun gruppeLoeschen(g: Gruppe, onFertig: () -> Unit) {
+        aktion {
+            io { api.loeschen("gruppen?id=eq.${g.id}") }
+            laden()
+            meldung = "Gruppe gelöscht."
+            onFertig()
+        }
+    }
+
+    fun gruppeCodeNeu(g: Gruppe) {
+        aktion {
+            io { api.rpc("gruppe_code_neu", JSONObject().put("gid", g.id)) }
+            laden()
+            meldung = "Neuer Code erstellt. Der alte gilt nicht mehr."
+        }
+    }
+
+    // ------------------------------------------------------------ Mitarbeiter
+
+    fun personSpeichern(id: String, o: JSONObject) {
         aktion {
             val r = io { api.aendern("profile?id=eq.$id", o) }
-            if (r.length() == 0) throw ApiFehler("Profil wurde nicht geändert (keine Berechtigung?).")
+            if (r.length() == 0) throw ApiFehler("Wurde nicht gespeichert (keine Berechtigung?).")
             laden()
             meldung = "Gespeichert."
         }
     }
 
-    fun einstellungenSpeichern(land: Bundesland, maxAbwesend: Int) {
+    fun rauswerfen(p: Profil, onFertig: () -> Unit) {
         aktion {
-            val o = JSONObject().put("bundesland", land.kuerzel).put("max_abwesend", maxAbwesend.coerceAtLeast(1))
-            val r = io { api.aendern("einstellungen?id=eq.1", o) }
+            val o = JSONObject().put("gruppe_id", JSONObject.NULL).put("chef_id", JSONObject.NULL)
+            val r = io { api.aendern("profile?id=eq.${p.id}", o) }
+            if (r.length() == 0) throw ApiFehler("Konnte nicht entfernt werden.")
+            laden()
+            meldung = "${p.anzeigeName} wurde aus dem Team entfernt."
+            onFertig()
+        }
+    }
+
+    /** Nur Admin: Konto sperren oder wieder freigeben. */
+    fun kontoAktiv(p: Profil, aktiv: Boolean) {
+        personSpeichern(p.id, JSONObject().put("status", if (aktiv) "aktiv" else "deaktiviert"))
+    }
+
+    fun chefCodeAendern(neu: String) {
+        aktion {
+            io { api.rpc("chef_code_aendern", JSONObject().put("neu", neu)) }
+            meldung = "Chef-Code geändert."
+        }
+    }
+
+    fun einstellungenSpeichern(land: Bundesland) {
+        aktion {
+            val r = io { api.aendern("einstellungen?id=eq.1", JSONObject().put("bundesland", land.kuerzel)) }
             if (r.length() == 0) throw ApiFehler("Einstellungen wurden nicht gespeichert.")
             laden()
             meldung = "Einstellungen gespeichert."
         }
     }
 
-    fun sperreHinzufuegen(von: LocalDate, bis: LocalDate, bezeichnung: String) {
+    fun sperreHinzufuegen(von: LocalDate, bis: LocalDate, bezeichnung: String, chefId: String?) {
         aktion {
             val o = JSONObject().put("von", von.toString()).put("bis", bis.toString()).put("bezeichnung", bezeichnung.trim())
+            if (chefId != null) o.put("chef_id", chefId)
             io { api.einfuegen("sperren", o) }
             laden()
             meldung = "Sperre hinzugefügt."
@@ -388,14 +516,97 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Nur Admin: alle Daten als JSON-Datei sichern. */
+    // ------------------------------------------------------------ Krankmeldungen
+
+    fun krankSpeichern(
+        p: Profil,
+        vorhanden: Krankmeldung?,
+        von: LocalDate,
+        bis: LocalDate,
+        notiz: String,
+        nachweis: Boolean,
+        neuesFoto: Uri?,
+        fotoEntfernen: Boolean,
+        onFertig: () -> Unit
+    ) {
+        aktion {
+            val alt = vorhanden?.fotoPfad.orEmpty()
+            var pfad = if (fotoEntfernen) "" else alt
+            if (neuesFoto != null) {
+                val daten = io { Bilder.alsJpeg(getApplication<Application>(), neuesFoto) }
+                val neu = "${p.id}/${UUID.randomUUID()}.jpg"
+                io { api.fotoHochladen(neu, daten) }
+                pfad = neu
+            }
+            val o = JSONObject()
+                .put("von", von.toString())
+                .put("bis", bis.toString())
+                .put("notiz", notiz.trim())
+                .put("nachweis", nachweis || pfad.isNotBlank())
+                .put("foto_pfad", pfad)
+            if (vorhanden == null) {
+                o.put("user_id", p.id)
+                io { api.einfuegen("krankmeldungen", o) }
+            } else {
+                val r = io { api.aendern("krankmeldungen?id=eq.${vorhanden.id}", o) }
+                if (r.length() == 0) throw ApiFehler("Krankmeldung wurde nicht gespeichert.")
+            }
+            if (alt.isNotBlank() && alt != pfad) {
+                try {
+                    io { api.fotoLoeschen(alt) }
+                } catch (_: Exception) {
+                }
+                fotos.remove(alt)
+            }
+            laden()
+            meldung = "Krankmeldung gespeichert."
+            onFertig()
+        }
+    }
+
+    fun krankLoeschen(k: Krankmeldung, onFertig: () -> Unit) {
+        aktion {
+            io { api.loeschen("krankmeldungen?id=eq.${k.id}") }
+            if (k.fotoPfad.isNotBlank()) {
+                try {
+                    io { api.fotoLoeschen(k.fotoPfad) }
+                } catch (_: Exception) {
+                }
+                fotos.remove(k.fotoPfad)
+            }
+            laden()
+            meldung = "Krankmeldung gelöscht."
+            onFertig()
+        }
+    }
+
+    fun fotoLaden(pfad: String) {
+        if (pfad.isBlank() || fotos.containsKey(pfad) || !fotoLaedt.add(pfad)) return
+        viewModelScope.launch {
+            try {
+                val daten = io { api.fotoLaden(pfad) }
+                val bmp = io { BitmapFactory.decodeByteArray(daten, 0, daten.size) }
+                    ?: throw ApiFehler("Foto ist beschädigt.")
+                fotos[pfad] = bmp.asImageBitmap()
+            } catch (e: Exception) {
+                meldung = "Foto konnte nicht geladen werden: ${e.message}"
+            } finally {
+                fotoLaedt.remove(pfad)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Backup (Admin)
+
     fun backupErstellen(onDatei: (File) -> Unit) {
         aktion {
             val inhalt = io {
                 JSONObject()
                     .put("erstellt", LocalDateTime.now().toString())
                     .put("profile", api.liste("profile?select=*"))
+                    .put("gruppen", api.liste("gruppen?select=*"))
                     .put("antraege", api.liste("antraege?select=*"))
+                    .put("krankmeldungen", api.liste("krankmeldungen?select=*"))
                     .put("sperren", api.liste("sperren?select=*"))
                     .put("einstellungen", api.liste("einstellungen?select=*"))
                     .toString(2)

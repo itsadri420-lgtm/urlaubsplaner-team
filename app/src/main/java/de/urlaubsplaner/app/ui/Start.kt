@@ -1,6 +1,15 @@
 package de.urlaubsplaner.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
@@ -26,6 +37,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -44,16 +56,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.urlaubsplaner.app.Config
 import de.urlaubsplaner.app.domain.Antrag
+import de.urlaubsplaner.app.domain.AntragStatus
+import de.urlaubsplaner.app.ui.theme.Marke
 
 @Composable
 fun Wurzel(vm: AppVM = viewModel()) {
@@ -65,16 +83,17 @@ fun Wurzel(vm: AppVM = viewModel()) {
             vm.meldung = null
         }
     }
-    Box(Modifier.fillMaxSize()) {
-        when (vm.phase) {
-            Phase.LADEN -> LadenScreen(vm)
-            Phase.KONFIG -> KonfigScreen(vm)
-            Phase.LOGIN -> LoginScreen(vm)
-            Phase.WARTEN -> WartenScreen(vm)
-            Phase.DEAKTIVIERT -> DeaktiviertScreen(vm)
-            Phase.APP -> HauptScreen(vm)
+    Hintergrund {
+        Crossfade(targetState = vm.phase, animationSpec = tween(450), label = "phase") { ph ->
+            when (ph) {
+                Phase.LADEN -> LadenScreen(vm)
+                Phase.LOGIN -> LoginScreen(vm)
+                Phase.BEITRETEN -> BeitretenScreen(vm)
+                Phase.DEAKTIVIERT -> DeaktiviertScreen(vm)
+                Phase.APP -> HauptScreen(vm)
+            }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 88.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
 }
 
@@ -85,7 +104,8 @@ private fun Formular(inhalt: @Composable () -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.height(24.dp))
         inhalt()
@@ -95,39 +115,13 @@ private fun Formular(inhalt: @Composable () -> Unit) {
 @Composable
 private fun LadenScreen(vm: AppVM) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (vm.laedt) {
-            CircularProgressIndicator()
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Logo(110.dp)
+            if (!vm.laedt) {
                 Text("Verbindung fehlgeschlagen")
                 Button(onClick = { vm.start() }) { Text("Erneut versuchen") }
-                if (!vm.serverFestEingetragen) {
-                    TextButton(onClick = { vm.serverAendern() }) { Text("Server-Daten ändern") }
-                }
             }
         }
-    }
-}
-
-@Composable
-private fun KonfigScreen(vm: AppVM) {
-    var url by remember { mutableStateOf("") }
-    var key by remember { mutableStateOf("") }
-    Formular {
-        Text("Server einrichten", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "Trage die Project URL und den anon public key aus deinem Supabase-Projekt ein " +
-                "(Supabase → Project Settings → API). Das ist nur einmal nötig."
-        )
-        OutlinedTextField(
-            url, { url = it }, label = { Text("Project URL (https://…supabase.co)") },
-            singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            key, { key = it }, label = { Text("anon public key") },
-            maxLines = 4, modifier = Modifier.fillMaxWidth()
-        )
-        Button(onClick = { vm.konfigurieren(url, key) }, modifier = Modifier.fillMaxWidth()) { Text("Speichern") }
     }
 }
 
@@ -136,120 +130,121 @@ private fun LoginScreen(vm: AppVM) {
     var registrieren by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
+    val istAdminMail = email.trim().equals(Config.ADMIN_EMAIL, ignoreCase = true)
+
     Formular {
-        Text(
-            "Urlaubsplaner", style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary
-        )
-        Text("Urlaub planen, beantragen und im Blick behalten.")
-        TabRow(selectedTabIndex = if (registrieren) 1 else 0) {
-            Tab(selected = !registrieren, onClick = { registrieren = false }, text = { Text("Anmelden") })
-            Tab(selected = registrieren, onClick = { registrieren = true }, text = { Text("Registrieren") })
+        Erscheinen(0) { Logo(104.dp) }
+        Erscheinen(1) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Urlaubsplaner", style = MaterialTheme.typography.headlineLarge)
+                Text("Urlaub. Team. Überblick.", color = Marke.TextLeise)
+            }
         }
-        if (registrieren) {
-            OutlinedTextField(
-                name, { name = it }, label = { Text("Vor- und Nachname") },
-                singleLine = true, modifier = Modifier.fillMaxWidth()
-            )
-        }
-        OutlinedTextField(
-            email, { email = it.trim() }, label = { Text("E-Mail-Adresse") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            pw, { pw = it }, label = { Text("Passwort") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (registrieren) {
-            OutlinedTextField(
-                pw2, { pw2 = it }, label = { Text("Passwort wiederholen") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        Button(
-            enabled = !vm.laedt,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                when {
-                    email.isBlank() || pw.isBlank() -> vm.meldung = "Bitte E-Mail und Passwort eingeben."
-                    !email.contains("@") -> vm.meldung = "Bitte eine gültige E-Mail-Adresse eingeben."
-                    registrieren && name.isBlank() -> vm.meldung = "Bitte deinen Namen eingeben."
-                    registrieren && pw.length < 8 -> vm.meldung = "Das Passwort muss mindestens 8 Zeichen haben."
-                    registrieren && pw != pw2 -> vm.meldung = "Die Passwörter stimmen nicht überein."
-                    registrieren -> vm.registrieren(name, email, pw)
-                    else -> vm.anmelden(email, pw)
+        Erscheinen(2) {
+            Karte {
+                TabRow(selectedTabIndex = if (registrieren) 1 else 0, containerColor = Color.Transparent) {
+                    Tab(selected = !registrieren, onClick = { registrieren = false }, text = { Text("Anmelden") })
+                    Tab(selected = registrieren, onClick = { registrieren = true }, text = { Text("Registrieren") })
+                }
+                if (registrieren) {
+                    OutlinedTextField(
+                        name, { name = it }, label = { Text("Vor- und Nachname") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    email, { email = it.trim() }, label = { Text("E-Mail-Adresse") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    pw, { pw = it }, label = { Text("Passwort") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (registrieren) {
+                    OutlinedTextField(
+                        pw2, { pw2 = it }, label = { Text("Passwort wiederholen") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!istAdminMail) {
+                        OutlinedTextField(
+                            code, { code = it.uppercase().take(20) },
+                            label = { Text("Chef- oder Team-Code") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Button(
+                    enabled = !vm.laedt,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    onClick = {
+                        when {
+                            email.isBlank() || pw.isBlank() -> vm.meldung = "Bitte E-Mail und Passwort eingeben."
+                            !email.contains("@") -> vm.meldung = "Bitte eine gültige E-Mail-Adresse eingeben."
+                            registrieren && name.isBlank() -> vm.meldung = "Bitte deinen Namen eingeben."
+                            registrieren && pw.length < 8 -> vm.meldung = "Das Passwort muss mindestens 8 Zeichen haben."
+                            registrieren && pw != pw2 -> vm.meldung = "Die Passwörter stimmen nicht überein."
+                            registrieren && !istAdminMail && code.isBlank() -> vm.meldung = "Bitte den Code von deinem Chef eingeben."
+                            registrieren -> vm.registrieren(name, email, pw, code)
+                            else -> vm.anmelden(email, pw)
+                        }
+                    }
+                ) {
+                    if (vm.laedt) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text(if (registrieren) "Konto erstellen" else "Anmelden", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        ) {
-            if (vm.laedt) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                Text(if (registrieren) "Konto anlegen" else "Anmelden")
-            }
         }
-        if (registrieren) {
-            Hinweis(
-                "Nach der Registrierung prüft der Admin deine Anfrage und schickt dir einen " +
-                    "6-stelligen Freischalt-Code. Den gibst du danach hier in der App ein."
-            )
-        } else {
+        Erscheinen(3) {
             Text(
-                "Passwort vergessen? Melde dich beim Admin.",
-                style = MaterialTheme.typography.bodySmall
+                if (registrieren) "Mitarbeiter bekommen den Team-Code von ihrem Chef. Chefs bekommen ihren Code vom Admin."
+                else "Du bleibst angemeldet, bis du dich abmeldest. Passwort vergessen? Melde dich beim Admin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Marke.TextLeise,
+                textAlign = TextAlign.Center
             )
-        }
-        if (!vm.serverFestEingetragen) {
-            TextButton(onClick = { vm.serverAendern() }) { Text("Server-Daten ändern") }
         }
     }
 }
 
 @Composable
-private fun WartenScreen(vm: AppVM) {
-    val p = vm.profil
-    val c = LocalContext.current
+private fun BeitretenScreen(vm: AppVM) {
     var code by remember { mutableStateOf("") }
     Formular {
-        Text("Fast geschafft", style = MaterialTheme.typography.headlineMedium)
-        Text("Angemeldet als ${p?.email ?: ""}")
-        if (p?.status == "freigegeben") {
-            Hinweis("Der Admin hat dich freigegeben. Gib jetzt den 6-stelligen Code ein, den du bekommen hast.")
-        } else {
-            Hinweis(
-                "Dein Konto wartet auf Freigabe durch den Admin. Sobald er dich freigibt, " +
-                    "bekommst du einen 6-stelligen Code. Du kannst ihn unten benachrichtigen."
-            )
-        }
-        OutlinedTextField(
-            code, { code = it.filter(Char::isDigit).take(6) },
-            label = { Text("6-stelliger Code") }, singleLine = true,
-            textStyle = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 6.sp),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            modifier = Modifier.fillMaxWidth()
+        Logo(90.dp)
+        Text("Kein Team", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Du bist gerade in keinem Team. Gib den Team-Code von deinem Chef ein.",
+            textAlign = TextAlign.Center, color = Marke.TextLeise
         )
-        Button(
-            enabled = code.length == 6 && !vm.laedt,
-            onClick = { vm.codeEinloesen(code) },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Freischalten") }
-        OutlinedButton(
-            onClick = {
-                mailSchreiben(
-                    c, Config.ADMIN_EMAIL, "Freigabe Urlaubsplaner",
-                    "Hallo,\n\nich habe mich im Urlaubsplaner registriert und bitte um Freigabe.\n\n" +
-                        "Name: ${p?.name ?: ""}\nE-Mail: ${p?.email ?: ""}\n\nDanke!"
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Admin per E-Mail benachrichtigen") }
-        TextButton(onClick = { vm.neuLaden() }) { Text("Status aktualisieren") }
+        Karte {
+            OutlinedTextField(
+                code, { code = it.uppercase().take(20) },
+                label = { Text("Team-Code") }, singleLine = true,
+                textStyle = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 4.sp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                enabled = code.isNotBlank() && !vm.laedt,
+                onClick = { vm.codeEinloesen(code) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Beitreten") }
+        }
+        TextButton(onClick = { vm.neuLaden() }) { Text("Aktualisieren") }
         TextButton(onClick = { vm.abmelden() }) { Text("Abmelden") }
     }
 }
@@ -257,47 +252,119 @@ private fun WartenScreen(vm: AppVM) {
 @Composable
 private fun DeaktiviertScreen(vm: AppVM) {
     Formular {
-        Text("Konto deaktiviert", style = MaterialTheme.typography.headlineMedium)
-        Text("Dein Konto wurde vom Admin deaktiviert. Bitte wende dich an ${Config.ADMIN_EMAIL}.")
+        Logo(90.dp)
+        Text("Konto gesperrt", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            "Dein Konto wurde deaktiviert. Bitte wende dich an ${Config.ADMIN_EMAIL}.",
+            textAlign = TextAlign.Center, color = Marke.TextLeise
+        )
         TextButton(onClick = { vm.neuLaden() }) { Text("Erneut prüfen") }
         TextButton(onClick = { vm.abmelden() }) { Text("Abmelden") }
     }
 }
 
+// ------------------------------------------------------------ Hauptbereich
+
 enum class Bereich(val titel: String, val icon: ImageVector) {
     START("Start", Icons.Default.Home),
+    TEAM("Team", Icons.Default.Face),
+    ADMIN("Admin", Icons.Default.Settings),
     ANTRAEGE("Anträge", Icons.Default.List),
     KALENDER("Kalender", Icons.Default.DateRange),
-    ADMIN("Admin", Icons.Default.Settings),
     PROFIL("Profil", Icons.Default.Person)
 }
 
-private class FormularZiel(val antrag: Antrag?)
+/** Eine Seite, die über dem Hauptbereich geöffnet wird. */
+sealed class Ansicht {
+    data class Formular(val antrag: Antrag?, val fuerId: String?) : Ansicht()
+    data class GruppeSeite(val id: Long) : Ansicht()
+    data class Person(val id: String) : Ansicht()
+    data class Chef(val id: String) : Ansicht()
+}
+
+/** Navigation für Unterseiten. */
+class Navi(val oeffnen: (Ansicht) -> Unit, val zurueck: () -> Unit, val pdf: (Antrag) -> Unit)
 
 @Composable
 private fun HauptScreen(vm: AppVM) {
     val p = vm.profil ?: return
-    var bereich by rememberSaveable { mutableStateOf(Bereich.START) }
-    var formular by remember { mutableStateOf<FormularZiel?>(null) }
+    var stapel by remember { mutableStateOf(listOf<Ansicht>()) }
     var pdfZiel by remember { mutableStateOf<Antrag?>(null) }
-
-    val f = formular
-    if (f != null) {
-        BackHandler { formular = null }
-        AntragFormular(vm, f.antrag, onFertig = { formular = null })
-        return
+    val navi = remember {
+        Navi(
+            oeffnen = { stapel = stapel + it },
+            zurueck = { stapel = stapel.dropLast(1) },
+            pdf = { pdfZiel = it }
+        )
     }
-    if (bereich == Bereich.ADMIN && !p.istAdmin) bereich = Bereich.START
+    val oben = stapel.lastOrNull()
+    BackHandler(enabled = oben != null) { stapel = stapel.dropLast(1) }
+
+    AnimatedContent(
+        targetState = oben,
+        transitionSpec = {
+            (slideInHorizontally(tween(320)) { it / 4 } + fadeIn(tween(320))) togetherWith fadeOut(tween(180))
+        },
+        label = "ansicht"
+    ) { ziel ->
+        when (ziel) {
+            null -> Tabs(vm, navi)
+            is Ansicht.Formular -> {
+                val fuer = ziel.fuerId?.let { vm.profilVon(it) } ?: p
+                AntragFormular(vm, ziel.antrag, fuer, onFertig = navi.zurueck)
+            }
+            is Ansicht.GruppeSeite -> GruppeScreen(vm, ziel.id, navi)
+            is Ansicht.Person -> PersonScreen(vm, ziel.id, navi)
+            is Ansicht.Chef -> ChefScreen(vm, ziel.id, navi)
+        }
+    }
+    if (vm.laedt) {
+        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Marke.Gelb, trackColor = Color.Transparent)
+    }
+    val z = pdfZiel
+    if (z != null) PdfDialog(vm, z, onClose = { pdfZiel = null })
+}
+
+@Composable
+private fun Tabs(vm: AppVM, navi: Navi) {
+    val p = vm.profil ?: return
+    val bereiche = when {
+        p.istAdmin -> listOf(Bereich.START, Bereich.ADMIN, Bereich.ANTRAEGE, Bereich.KALENDER, Bereich.PROFIL)
+        p.istChef -> listOf(Bereich.START, Bereich.TEAM, Bereich.ANTRAEGE, Bereich.KALENDER, Bereich.PROFIL)
+        else -> listOf(Bereich.START, Bereich.ANTRAEGE, Bereich.KALENDER, Bereich.TEAM, Bereich.PROFIL)
+    }
+    var bereich by rememberSaveable { mutableStateOf(Bereich.START) }
+    if (bereich !in bereiche) bereich = Bereich.START
+    val offen = vm.verwalteteAntraege.count { it.status == AntragStatus.BEANTRAGT }
 
     Scaffold(
+        containerColor = Color.Transparent,
         bottomBar = {
-            NavigationBar {
-                Bereich.values().filter { it != Bereich.ADMIN || p.istAdmin }.forEach { b ->
+            NavigationBar(containerColor = Marke.Navy2.copy(alpha = 0.96f)) {
+                bereiche.forEach { b ->
                     NavigationBarItem(
                         selected = bereich == b,
                         onClick = { bereich = b },
-                        icon = { Icon(b.icon, contentDescription = null) },
-                        label = { Text(b.titel) }
+                        icon = {
+                            Box {
+                                Icon(b.icon, contentDescription = null)
+                                if ((b == Bereich.TEAM || b == Bereich.ADMIN) && offen > 0) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Marke.Rot)
+                                    )
+                                }
+                            }
+                        },
+                        label = { Text(b.titel) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Marke.Navy,
+                            indicatorColor = Marke.Gelb,
+                            selectedTextColor = Marke.Gelb
+                        )
                     )
                 }
             }
@@ -308,34 +375,27 @@ private fun HauptScreen(vm: AppVM) {
                 .padding(pad)
                 .fillMaxSize()
         ) {
-            when (bereich) {
-                Bereich.START -> Dashboard(
-                    vm,
-                    onNeu = { formular = FormularZiel(null) },
-                    onAdmin = { bereich = Bereich.ADMIN },
-                    onAntraege = { bereich = Bereich.ANTRAEGE }
-                )
-                Bereich.ANTRAEGE -> AntragsListe(
-                    vm,
-                    onNeu = { formular = FormularZiel(null) },
-                    onBearbeiten = { formular = FormularZiel(it) },
-                    onPdf = { pdfZiel = it }
-                )
-                Bereich.KALENDER -> Kalender(vm)
-                Bereich.ADMIN -> AdminBereich(vm, onPdf = { pdfZiel = it })
-                Bereich.PROFIL -> ProfilScreen(vm)
-            }
-            if (vm.laedt) {
-                LinearProgressIndicator(
-                    Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                )
+            AnimatedContent(
+                targetState = bereich,
+                transitionSpec = {
+                    (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 18 }) togetherWith fadeOut(tween(160))
+                },
+                label = "bereich"
+            ) { b ->
+                when (b) {
+                    Bereich.START -> Dashboard(
+                        vm, navi,
+                        onTeam = { bereich = if (p.istAdmin) Bereich.ADMIN else Bereich.TEAM },
+                        onAntraege = { bereich = Bereich.ANTRAEGE }
+                    )
+                    Bereich.TEAM -> if (p.istChef) TeamChefBereich(vm, p.id, navi) else TeamMitarbeiterBereich(vm)
+                    Bereich.ADMIN -> AdminBereich(vm, navi)
+                    Bereich.ANTRAEGE -> AntragsListe(vm, navi)
+                    Bereich.KALENDER -> Kalender(vm)
+                    Bereich.PROFIL -> ProfilScreen(vm)
+                }
             }
         }
     }
-    val z = pdfZiel
-    if (z != null) PdfDialog(vm, z, onClose = { pdfZiel = null })
 }
-
 
