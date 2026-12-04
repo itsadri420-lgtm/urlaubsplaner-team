@@ -143,3 +143,4 @@ fun ProfilScreen(vm: AppVM) {
     if (d != null) KrankDetailDialog(vm, d, onClose = { detail = null })
 }
 
+
