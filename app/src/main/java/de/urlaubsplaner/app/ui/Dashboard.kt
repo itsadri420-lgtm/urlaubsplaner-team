@@ -301,3 +301,4 @@ fun Kachel(titel: String, wert: Int, farbe: Color, modifier: Modifier = Modifier
     }
 }
 
+
