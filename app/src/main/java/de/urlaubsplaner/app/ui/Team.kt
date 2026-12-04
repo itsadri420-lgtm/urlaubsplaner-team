@@ -357,3 +357,4 @@ fun SperrenVerwaltung(vm: AppVM, chefId: String?) {
     if (dialog == 2) DatumDialog(sBis ?: sVon, { sBis = it; dialog = 0 }, { dialog = 0 })
 }
 
+
