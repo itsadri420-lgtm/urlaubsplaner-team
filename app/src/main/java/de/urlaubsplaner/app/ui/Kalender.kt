@@ -358,3 +358,4 @@ private fun JahresAnsicht(vm: AppVM, jahr: Int, onJahr: (Int) -> Unit, onMonat: 
     }
 }
 
+
