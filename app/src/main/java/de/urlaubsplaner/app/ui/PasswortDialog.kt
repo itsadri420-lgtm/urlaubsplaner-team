@@ -135,7 +135,7 @@ internal fun PasswortDialog(vm: AppVM, vorschlag: String, onClose: () -> Unit) {
 }
 
 @Composable
-private fun BeitretenScreen(vm: AppVM) {
+internal fun BeitretenScreen(vm: AppVM) {
     var code by remember { mutableStateOf("") }
     Formular {
         Logo(90.dp)
@@ -164,7 +164,7 @@ private fun BeitretenScreen(vm: AppVM) {
 }
 
 @Composable
-private fun DeaktiviertScreen(vm: AppVM) {
+internal fun DeaktiviertScreen(vm: AppVM) {
     Formular {
         Logo(90.dp)
         Text("Konto gesperrt", style = MaterialTheme.typography.headlineMedium)
