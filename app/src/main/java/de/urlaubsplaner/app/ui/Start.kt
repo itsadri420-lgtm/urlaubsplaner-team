@@ -98,7 +98,7 @@ fun Wurzel(vm: AppVM = viewModel()) {
 }
 
 @Composable
-private fun Formular(inhalt: @Composable () -> Unit) {
+internal fun Formular(inhalt: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -113,7 +113,7 @@ private fun Formular(inhalt: @Composable () -> Unit) {
 }
 
 @Composable
-private fun LadenScreen(vm: AppVM) {
+internal fun LadenScreen(vm: AppVM) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Logo(110.dp)
@@ -126,7 +126,7 @@ private fun LadenScreen(vm: AppVM) {
 }
 
 @Composable
-private fun LoginScreen(vm: AppVM) {
+internal fun LoginScreen(vm: AppVM) {
     var registrieren by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
@@ -248,7 +248,7 @@ sealed class Ansicht {
 class Navi(val oeffnen: (Ansicht) -> Unit, val zurueck: () -> Unit, val pdf: (Antrag) -> Unit)
 
 @Composable
-private fun HauptScreen(vm: AppVM) {
+internal fun HauptScreen(vm: AppVM) {
     val p = vm.profil ?: return
     var stapel by remember { mutableStateOf(listOf<Ansicht>()) }
     var pdfZiel by remember { mutableStateOf<Antrag?>(null) }
@@ -288,7 +288,7 @@ private fun HauptScreen(vm: AppVM) {
 }
 
 @Composable
-private fun Tabs(vm: AppVM, navi: Navi) {
+internal fun Tabs(vm: AppVM, navi: Navi) {
     val p = vm.profil ?: return
     val bereiche = when {
         p.istAdmin -> listOf(Bereich.START, Bereich.ADMIN, Bereich.ANTRAEGE, Bereich.KALENDER, Bereich.PROFIL)
